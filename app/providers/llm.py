@@ -36,6 +36,16 @@ class LLMClient(Protocol):
     ) -> dict:
         ...
 
+    async def chat_web_search_json(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int = 4096,
+        timeout_s: float | None = None,
+    ) -> dict:
+        ...
+
     async def chat_vision_json(
         self,
         system: str,
@@ -185,6 +195,109 @@ class DeepSeekClient:
             return result
 
         raise LLMError(f"DeepSeek call failed after retries: {last_error}")
+
+    async def chat_web_search_json(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int = 4096,
+        timeout_s: float | None = None,
+    ) -> dict:
+        """调用 DeepSeek 服务端联网工具并按 JSON 解析模型回答。
+
+        声明 deepseek_web_search 时 Chat Completions 要求 response_format 为
+        text（不能是 json_object），所以这里不带 response_format，由提示词约束
+        模型只输出 JSON，再用 extract_json 容错解析。
+        """
+        if not self.api_key:
+            raise LLMError("DEEPSEEK_API_KEY 未配置")
+        if self.model != "deepseek-flash":
+            raise LLMError(f"only deepseek-flash is enabled, got {self.model}")
+
+        url = f"{self.base_url}/chat/completions"
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "max_tokens": max_tokens,
+            "tools": [{"type": "deepseek_web_search"}],
+            "stream": False,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        timeout = timeout_s or self.timeout_s
+        last_error: Exception | None = None
+        for attempt in range(3):
+            started = time.perf_counter()
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    response = await client.post(url, headers=headers, json=payload)
+            except httpx.TransportError as exc:
+                last_error = exc
+                if attempt == 2:
+                    break
+                await asyncio.sleep(2**attempt)
+                continue
+
+            if response.status_code in {401, 403}:
+                raise LLMError(
+                    f"DeepSeek auth failed ({response.status_code}); check DEEPSEEK_API_KEY"
+                )
+            if response.status_code == 429 or response.status_code >= 500:
+                last_error = LLMError(
+                    f"DeepSeek web search HTTP {response.status_code}: "
+                    f"{response.text[:300]}"
+                )
+                if attempt == 2:
+                    break
+                await asyncio.sleep(2**attempt)
+                continue
+            if response.status_code >= 400:
+                raise LLMError(
+                    f"DeepSeek web search HTTP {response.status_code}: "
+                    f"{response.text[:500]}"
+                )
+
+            data = response.json()
+            try:
+                if data.get("error"):
+                    raise ValueError(f"server error: {data.get('error')}")
+                choice = data["choices"][0]
+                message = choice["message"]
+                content = message.get("content") or ""
+                result = extract_json(content)
+            except Exception as exc:
+                last_error = exc
+                logger.warning(
+                    "DeepSeek web search returned invalid JSON (attempt %d): %s",
+                    attempt + 1,
+                    str(data)[:500],
+                )
+                if attempt == 2:
+                    break
+                await asyncio.sleep(1)
+                continue
+
+            usage = data.get("usage") or {}
+            tool_usage = usage.get("server_tool_use") or {}
+            logger.info(
+                "llm-web-search model=%s latency_ms=%d prompt_tokens=%s "
+                "completion_tokens=%s tool_search=%s tool_image_search=%s",
+                self.model,
+                (time.perf_counter() - started) * 1000,
+                usage.get("prompt_tokens"),
+                usage.get("completion_tokens"),
+                tool_usage.get("tool_search"),
+                tool_usage.get("tool_image_search"),
+            )
+            return result
+
+        raise LLMError(f"DeepSeek web search call failed after retries: {last_error}")
 
     async def chat_vision_json(
         self,

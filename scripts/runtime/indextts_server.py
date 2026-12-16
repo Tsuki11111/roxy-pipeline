@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import math
 import sys
 import threading
 import traceback
@@ -15,8 +16,79 @@ import soundfile as sf
 import torch
 
 
+def _patch_semantic_loader() -> None:
+    """Wav2Vec2Bert 默认加载会在 CPU 同时保留随机权重和权重文件（约 4.4GB 峰值）。
+    改为低内存 + bf16 加载（约 1.7GB），避免 Windows 小页面文件下 OSError 1455。"""
+    import indextts.infer_v2 as infer_v2
+
+    base = infer_v2.Wav2Vec2BertModel
+
+    class _LowMemoryWav2Vec2BertModel(base):
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            kwargs.setdefault("local_files_only", True)
+            kwargs.setdefault("low_cpu_mem_usage", True)
+            kwargs.setdefault("torch_dtype", torch.bfloat16)
+            return super().from_pretrained(*args, **kwargs)
+
+    infer_v2.Wav2Vec2BertModel = _LowMemoryWav2Vec2BertModel
+
+
+def _materialize_meta_buffers(model: torch.nn.Module) -> None:
+    for module in model.modules():
+        buffers = getattr(module, "_buffers", None)
+        if not buffers:
+            continue
+        for name, buf in list(buffers.items()):
+            if buf is None or buf.device.type != "meta":
+                continue
+            if name == "bias":
+                n = buf.shape[-1]
+                value = torch.tril(torch.ones((n, n), dtype=buf.dtype)).view(buf.shape)
+            elif name == "masked_bias":
+                value = torch.tensor(-1e4, dtype=torch.float32)
+            elif name == "pe":
+                max_len, d_model = buf.shape[-2], buf.shape[-1]
+                pe = torch.zeros(max_len, d_model)
+                position = torch.arange(0, max_len).unsqueeze(1)
+                div_term = torch.exp(
+                    torch.arange(0, d_model, 2) * -(math.log(10000.0) / d_model)
+                )
+                pe[:, 0::2] = torch.sin(position * div_term)
+                pe[:, 1::2] = torch.cos(position * div_term)
+                value = pe.unsqueeze(0).to(dtype=buf.dtype)
+            else:
+                raise RuntimeError(f"unexpected meta buffer: {name}")
+            buffers[name] = value
+
+
+def _patch_gpt_loader() -> None:
+    """GPT 默认先在 CPU 随机初始化 3.3GB，再完整读入 3.3GB 权重，峰值超页面文件。
+    改为 meta 初始化 + mmap 权重 assign 后再 .to(cuda)，CPU 峰值减半。"""
+    import indextts.infer_v2 as infer_v2
+
+    class _MetaUnifiedVoice(infer_v2.UnifiedVoice):
+        def __init__(self, *args, **kwargs):
+            with torch.device("meta"):
+                super().__init__(*args, **kwargs)
+
+    def _load_checkpoint_low_memory(model, model_pth):
+        checkpoint = torch.load(model_pth, map_location="cpu", mmap=True)
+        state = checkpoint["model"] if "model" in checkpoint else checkpoint
+        model.load_state_dict(state, strict=False, assign=True)
+        del checkpoint, state
+        _materialize_meta_buffers(model)
+        gc.collect()
+        return {}
+
+    infer_v2.UnifiedVoice = _MetaUnifiedVoice
+    infer_v2.load_checkpoint = _load_checkpoint_low_memory
+
+
 def _build_model(args: argparse.Namespace):
     sys.path.insert(0, str(Path(args.repo).resolve()))
+    _patch_semantic_loader()
+    _patch_gpt_loader()
     from indextts.infer_v2 import IndexTTS2
     from indextts.utils.model_download import ensure_models_available
 
@@ -32,16 +104,18 @@ def _build_model(args: argparse.Namespace):
 
     if args.semantic_on_cpu:
         tts.semantic_model.to("cpu")
+        tts.semantic_mean = tts.semantic_mean.to("cpu", dtype=torch.float32)
+        tts.semantic_std = tts.semantic_std.to("cpu", dtype=torch.float32)
         torch.cuda.empty_cache()
 
         def get_emb(input_features, attention_mask):
-            device = next(tts.semantic_model.parameters()).device
+            param = next(tts.semantic_model.parameters())
             out = tts.semantic_model(
-                input_features=input_features.to(device),
-                attention_mask=attention_mask.to(device),
+                input_features=input_features.to(device=param.device, dtype=param.dtype),
+                attention_mask=attention_mask.to(param.device),
                 output_hidden_states=True,
             )
-            feat = out.hidden_states[17]
+            feat = out.hidden_states[17].float()
             mean = tts.semantic_mean.to(feat.device)
             std = tts.semantic_std.to(feat.device)
             return ((feat - mean) / std).to(tts.device)

@@ -58,6 +58,15 @@ TRANSITIONS: dict[EpisodeStatus, frozenset[EpisodeStatus]] = {
 TERMINAL_STATUSES = frozenset(
     {EpisodeStatus.PUBLISHED, EpisodeStatus.CANCELLED}
 )
+RESUMABLE_CANCELLED_TARGETS = frozenset(
+    {
+        EpisodeStatus.STORYBOARDING,
+        EpisodeStatus.VOICING,
+        EpisodeStatus.ALIGNING,
+        EpisodeStatus.RENDERING,
+        EpisodeStatus.QC,
+    }
+)
 
 
 class InvalidTransition(Exception):
@@ -80,4 +89,22 @@ async def transition_episode(
     episode.status = target
     if target in TERMINAL_STATUSES:
         episode.current_node = None
+    return episode
+
+
+async def reopen_cancelled_episode(
+    session: AsyncSession,
+    episode_id: str,
+    target: EpisodeStatus,
+) -> Episode:
+    episode = await session.get(Episode, episode_id, with_for_update=True)
+    if episode is None:
+        raise LookupError(f"episode not found: {episode_id}")
+    if (
+        episode.status != EpisodeStatus.CANCELLED
+        or target not in RESUMABLE_CANCELLED_TARGETS
+    ):
+        raise InvalidTransition(episode.status, target)
+    episode.status = target
+    episode.cancelled_from = None
     return episode

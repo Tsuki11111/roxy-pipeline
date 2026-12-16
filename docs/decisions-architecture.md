@@ -439,3 +439,38 @@ Playwright 逐帧渲染稳定、可复现，但镜头画面由固定 HTML 模板
 
 
 
+
+---
+
+## ADR-012：渲染时由 Agent 自主用 DeepSeek 联网搜索图片，宿主侧下载入库
+
+### 背景
+
+用户希望 Agent 在渲染时自主使用 DeepSeek 的联网搜索能力寻找网络相关图片并加入视频。Remotion 生成代码运行在无网络的 Docker 沙箱中，不能在沙箱内联网或直接引用外链；DeepSeek 的联网工具声明在 Chat Completions 中有协议限制（声明 `deepseek_web_search` 时 `response_format` 必须为 text；图片搜索块只在用户消息带图时触发），需要决定搜索时机、图片落地与授权风险处理方式。
+
+### 决策
+
+- 在每镜头首次 Remotion codegen（或带修改说明重生成）之前，宿主 Python 通过 `DeepSeekClient.chat_web_search_json` 调用 Chat Completions + 服务端工具 `deepseek_web_search`，由 Agent 自主判断是否需要真实网络图片并搜索，返回严格 JSON 的图片 URL 列表。
+- 使用文本深度搜索（模型打开网页后提供图片直链），不依赖需带图片才能触发的 `image_search`。
+- 宿主 Python 负责下载与校验（SSRF/内网防护、12MB 上限、Pillow 格式与分辨率校验、长边 ≤1600px 规范化），保存到 `data/assets/web_image/` 并入库为 `Asset(type=web_image, source=web_search, status=CANDIDATE, reference=来源页, meta.license/image_url)`，同时复制到 workdir `public/assets/` 与 `web_images.json` sidecar。
+- 图片通过镜头 payload 的 `web_images`/`assets` 注入；生成代码只能使用 `Img` + `staticFile`，禁止外链。搜索/下载失败自动降级，不影响原有生成。
+- 采用非强制开关 `REMOTION_WEB_SEARCH_ENABLED`（默认开启），`REMOTION_WEB_SEARCH_MAX_IMAGES=2`，`REMOTION_WEB_SEARCH_TIMEOUT_S=180`；已有网络图片在缓存命中时从 sidecar 恢复文件，不重复搜索。
+
+### 理由
+
+1. 沙箱保持 `--network none`，生成代码仍不可访问网络，安全边界不退化。
+2. 搜索与下载在宿主完成，可做 SSRF/大小/格式校验与统一规范化，避免把不可控外链直接交给渲染器。
+3. Agent 参与“是否需要图片 + 搜索什么”，符合“自主使用 websearch”的诉求；不需要实拍/示意图的镜头不触发搜索，节省 token。
+4. 网络图片作为 `CANDIDATE` 入库并记录来源/许可，便于发布前人工审核，符合公开仓库与非商业同人约束。
+
+### 代价与风险
+
+- 每次需要联网搜索的镜头会增加数千到数万 token 的输入开销（服务端搜索本身不计费），每个新镜头还会多一次短决策调用。
+- 搜索结果的图片许可、水印、可达性不可完全保证；提示词虽要求开放授权与可访问直链，仍需人工抽检并在发布前确认许可。
+- 外部网站可能拒绝下载或 DNS 代理环境特殊（本机代理 fake-IP `198.18.0.0/15`），下载失败时该镜头自动退回纯代码生成。
+
+### 重新评估触发条件
+
+- 需要更严格的素材授权策略（白名单站点/仅 CC0/需人工预审批）：增加站点白名单或在资产库审批后才允许渲染。
+- 联网搜索 token 成本显著上升，或需要双语/多图检索：调整每镜头最大图片数、在分镜阶段预搜索并按 reuse_key 复用。
+- DeepSeek 独立 Search 接口支持图片搜索后：评估改为结构化 Search API，减少模型 token 开销。

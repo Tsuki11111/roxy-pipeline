@@ -74,6 +74,7 @@ class AssetType(str, enum.Enum):
     PROP = "prop"
     ICON = "icon"
     COVER = "cover"
+    WEB_IMAGE = "web_image"
 
 
 class AssetStatus(str, enum.Enum):
@@ -107,6 +108,10 @@ class Episode(Base):
     )
     title: Mapped[str] = mapped_column(String(300))
     topic: Mapped[str] = mapped_column(Text, default="")
+    # 视频风格列表（15 种 MG 风格中选多种；空列表时全部使用默认 Claude 暖纸）。
+    style_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # 分镜组固定风格映射：group_key -> style_id；同一组镜头共用同一风格。
+    group_styles: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     target_duration_s: Mapped[int] = mapped_column(Integer, default=0)
     # AI-estimated duration after script generation; target_duration_s mirrors it for old clients.
     estimated_duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -118,6 +123,7 @@ class Episode(Base):
     )
     health: Mapped[str] = mapped_column(String(20), default="OK")
     current_node: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    cancelled_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
     output_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # M1.2 bridge: a hand-written render spec until storyboard/TTS generate shots.
     render_spec: Mapped[dict | None] = mapped_column(JSON, nullable=True)

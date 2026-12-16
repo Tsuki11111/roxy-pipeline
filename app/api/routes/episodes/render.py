@@ -246,6 +246,8 @@ async def get_remotion(
         episode_id=episode.id,
         status=episode.status,
         health=episode.health,
+        style_ids=episode.style_ids or [],
+        group_styles=episode.group_styles or {},
         meta=episode.remotion_meta,
         shots=[_remotion_shot_read(row, seq) for row, seq in rows],
     )

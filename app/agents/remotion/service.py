@@ -26,8 +26,25 @@ from app.agents.remotion.models import (
 from app.agents.remotion.prompts import (
     load_prompt,
     load_skill,
+    load_style_guide,
     load_system_prompt,
     prompt_hash,
+)
+from app.agents.remotion.styles import (
+    DEFAULT_STYLE_ID,
+    StyleSpec,
+    effective_style,
+    normalize_style_ids,
+    resolve_group_styles,
+    shot_style_map,
+)
+from app.agents.remotion.web_images import (
+    attach_web_images,
+    load_web_index,
+    persist_web_image_assets,
+    restore_web_images,
+    save_web_index,
+    search_web_images_for_shot,
 )
 from app.agents.storyboard.render_spec import build_episode_render_spec
 from app.core.config import get_settings
@@ -351,6 +368,7 @@ def _shot_payload(
     mapped: dict[str, str],
     checksums: dict[str, str],
     previous_tail: str,
+    style: StyleSpec | None = None,
 ) -> dict[str, Any]:
     shot = item.shot
     relevant: set[str] = {shot.bg or spec.background, shot.floor or spec.floor}
@@ -393,6 +411,7 @@ def _shot_payload(
             "line_texts": [line.text for line in shot.lines],
         }
 
+    style_meta = style or effective_style(None)
     return {
         "component_name": _component_name(shot.seq),
         "composition_id": _composition_id(shot.seq),
@@ -405,6 +424,13 @@ def _shot_payload(
         "fps": spec.fps,
         "width": spec.width,
         "height": spec.height,
+        "style": {
+            "id": style_meta.id,
+            "name": style_meta.name,
+            "name_en": style_meta.name_en,
+            "palette": style_meta.palette,
+            "highlights": style_meta.highlights,
+        },
         "card": (
             {
                 "type": shot.card.type,
@@ -435,8 +461,9 @@ def _root_source(
     frame_counts: dict[str, int],
     spec,
     subtitles_by_shot: dict[str, list[dict]],
+    shot_style_ids: dict[str, str],
 ) -> str:
-    imports: list[str] = []
+    imports: list[str] = ["import {StyleProvider} from './components/StyleTheme';"]
     wrappers: list[str] = []
     compositions: list[str] = []
     needs_subtitles = False
@@ -444,20 +471,27 @@ def _root_source(
         shot = shot_by_id[row.shot_id]
         name = _component_name(shot.seq)
         composition_id = _composition_id(shot.seq)
+        style_literal = json.dumps(
+            shot_style_ids.get(row.shot_id, DEFAULT_STYLE_ID)
+        )
         imports.append(f"import {{{name}}} from './shots/shot_{shot.seq:04d}';")
-        component = name
+        component = f"{name}Frame"
         chunks = subtitles_by_shot.get(row.shot_id) or []
         if chunks:
             needs_subtitles = True
-            component = f"{name}Frame"
-            wrappers.append(
-                f"const {component} = () => (\n"
-                f"  <>\n"
-                f"    <{name} />\n"
-                f"    <SubtitleTrack chunks={{{json.dumps(chunks, ensure_ascii=False)}}} />\n"
-                f"  </>\n"
-                f");"
+            subtitle_line = (
+                f"\n    <SubtitleTrack chunks="
+                f"{{{json.dumps(chunks, ensure_ascii=False)}}} />"
             )
+        else:
+            subtitle_line = ""
+        wrappers.append(
+            f"const {component} = () => (\n"
+            f"  <StyleProvider styleId={{{style_literal}}}>\n"
+            f"    <{name} />{subtitle_line}\n"
+            f"  </StyleProvider>\n"
+            f");"
+        )
         frames = max(1, frame_counts.get(row.shot_id, 1))
         compositions.append(
             f'      <Composition id="{composition_id}" component={{{component}}} '
@@ -488,6 +522,7 @@ async def _generate_one(
     context: dict[str, Any],
     payload: dict[str, Any],
     skill: str,
+    style_guide: str = "",
     error_feedback: str = "",
     instruction: str = "",
     current_code: str = "",
@@ -505,6 +540,11 @@ async def _generate_one(
         error_feedback=error_feedback or "无",
         component_name=payload["component_name"],
     )
+    if style_guide:
+        prompt = (
+            f"{prompt}\n\n## 当前视频风格指南（必须严格遵守）\n\n"
+            f"{style_guide}\n"
+        )
     if instruction:
         prompt = (
             f"{prompt}\n\n## 修改现有镜头\n"
@@ -534,11 +574,11 @@ async def _generate_one(
     code = code.strip()
     if _CARD_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 Card 组件；画面文字统一改用 PaperCard（Claude 纸卡风格）。"
+            "不要使用 Card 组件；画面文字统一改用 PaperCard（皮肤由当前视频风格自动决定）。"
         )
     if _CAPTION_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 Caption；画面文字统一改用 PaperCard（Claude 纸卡风格）。"
+            "不要使用 Caption；画面文字统一改用 PaperCard（皮肤由当前视频风格自动决定）。"
         )
     if _LABEL_RE.search(code):
         raise RemotionPolicyError(
@@ -546,12 +586,12 @@ async def _generate_one(
         )
     if _BOARD_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 Board 黑板卡；画面文字统一改用 PaperCard（暖纸/墨字/陶土）。"
+            "不要使用 Board 黑板卡；画面文字统一改用 PaperCard（皮肤由当前视频风格自动决定）。"
         )
     if _TERMINAL_RE.search(code):
         raise RemotionPolicyError(
             "不要使用 TerminalCard；画面文字统一改用 PaperCard"
-            "（note/quote/index/letter/sticky/specimen，Claude 纸卡风格）。"
+            "（note/quote/index/letter/sticky/specimen，皮肤由当前视频风格自动决定）。"
         )
     _check_character_motion(code, payload)
     _check_layering(code)
@@ -642,10 +682,13 @@ def _write_root(
     frame_counts: dict[str, int],
     spec,
     subtitles_by_shot: dict[str, list[dict]],
+    shot_style_ids: dict[str, str],
 ) -> None:
     ready = [row for row in rows if (workdir / row.code_path).is_file()]
     (workdir / "src" / "Root.tsx").write_text(
-        _root_source(ready, shot_by_id, frame_counts, spec, subtitles_by_shot),
+        _root_source(
+            ready, shot_by_id, frame_counts, spec, subtitles_by_shot, shot_style_ids
+        ),
         encoding="utf-8",
     )
 
@@ -655,6 +698,9 @@ def _meta_from_rows(
     rows: list[RemotionShot],
     workdir: Path,
     total_shots: int,
+    *,
+    style_ids: list[str],
+    group_styles: dict[str, str],
 ) -> RemotionEpisodeMeta:
     settings = get_settings()
     shot_meta = {
@@ -685,6 +731,8 @@ def _meta_from_rows(
         model=settings.deepseek_model,
         skill_hash=hashlib.sha256(load_skill().encode("utf-8")).hexdigest(),
         prompt_hash=prompt_hash(),
+        style_ids=style_ids,
+        group_styles=group_styles,
         generated_at=datetime.now(timezone.utc).isoformat(),
         shots=shot_meta,
     )
@@ -739,6 +787,7 @@ async def generate_remotion_code(
     timeline = build_timeline(spec)
     workdir = _prepare_workdir(episode_id)
     mapped, checksums = _asset_map(workdir, spec)
+    web_index = load_web_index(workdir)
     context = _episode_context(episode)
     shot_by_id = {shot.id: shot for shot in shots}
     timeline_by_id = {item.shot.shot_id: item for item in timeline.shots}
@@ -752,17 +801,35 @@ async def generate_remotion_code(
     prompt_hash_value = prompt_hash()
     model = settings.deepseek_model
     image_digest = docker.image_digest()
+    selected_style_ids = normalize_style_ids(episode.style_ids)
+    shot_styles = shot_style_map(shots, selected_style_ids, episode.group_styles)
+    effective_group_styles = resolve_group_styles(
+        shots, selected_style_ids, episode.group_styles
+    )
+    style_guides = {
+        style_id: load_style_guide(style_id)
+        for style_id in {*shot_styles.values(), DEFAULT_STYLE_ID}
+    }
 
     payloads: list[dict] = []
     previous_tail = ""
     for item in timeline.shots:
+        style_id = shot_styles.get(item.shot.shot_id, DEFAULT_STYLE_ID)
         payload = _shot_payload(
             item,
             spec=spec,
             mapped=mapped,
             checksums=checksums,
             previous_tail=previous_tail,
+            style=effective_style(style_id),
         )
+        if item.shot.shot_id in web_index:
+            restored = restore_web_images(workdir, web_index[item.shot.shot_id])
+            if restored:
+                web_index[item.shot.shot_id] = restored
+                attach_web_images(payload, restored)
+            else:
+                web_index.pop(item.shot.shot_id, None)
         instruction = (instructions or {}).get(item.shot.shot_id)
         if instruction:
             row = existing.get(item.shot.shot_id)
@@ -791,12 +858,14 @@ async def generate_remotion_code(
 
     async def _generate_with_retry(payload: dict, error_feedback: str | None = None):
         revision = payload.get("revision") or {}
+        style_guide = style_guides[payload["style"]["id"]]
         try:
             return await _generate_one(
                 llm,
                 context=context,
                 payload=payload,
                 skill=skill,
+                style_guide=style_guide,
                 error_feedback=error_feedback,
                 instruction=str(revision.get("instruction") or ""),
                 current_code=str(revision.get("current_code") or ""),
@@ -808,12 +877,36 @@ async def generate_remotion_code(
                     context=context,
                     payload=payload,
                     skill=skill,
+                    style_guide=style_guide,
                     error_feedback=str(exc),
                     instruction=str(revision.get("instruction") or ""),
                     current_code=str(revision.get("current_code") or ""),
                 )
             except Exception as retry_exc:
                 raise RemotionPolicyError(str(retry_exc)) from retry_exc
+
+    def _input_hash(payload: dict) -> str:
+        payload_for_hash = {
+            key: value
+            for key, value in payload.items()
+            if key not in {"input_hash", "skip"}
+        }
+        return _sha_text(
+            json.dumps(
+                {
+                    "payload": payload_for_hash,
+                    "context": context,
+                    "prompt_hash": prompt_hash_value,
+                    "model": model,
+                    "version": settings.remotion_version,
+                    "image_digest": image_digest,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+        )
+
+    searched_entries: dict[str, list[dict]] = {}
 
     async def generate_group(items: list[dict]):
         results: list[tuple[dict, object | None, str | None, str | None]] = []
@@ -825,20 +918,7 @@ async def generate_remotion_code(
                 continuity["total"] = len(items)
             if previous is not None:
                 payload["previous"] = previous
-            input_hash = _sha_text(
-                json.dumps(
-                    {
-                        "payload": payload,
-                        "context": context,
-                        "prompt_hash": prompt_hash_value,
-                        "model": model,
-                        "version": settings.remotion_version,
-                        "image_digest": image_digest,
-                    },
-                    ensure_ascii=False,
-                    sort_keys=True,
-                )
-            )
+            input_hash = _input_hash(payload)
             payload["input_hash"] = input_hash
             row = existing.get(payload["shot_id"])
             item = timeline_by_id[payload["shot_id"]]
@@ -861,6 +941,40 @@ async def generate_remotion_code(
             payload["skip"] = False
             async with semaphore:
                 try:
+                    revision = payload.get("revision") or {}
+                    revision_instruction = str(revision.get("instruction") or "")
+                    has_existing = bool(payload.get("web_images"))
+                    should_search = settings.remotion_web_search_enabled and (
+                        not has_existing or bool(revision_instruction)
+                    )
+                    if should_search:
+                        try:
+                            entries = await search_web_images_for_shot(
+                                llm,
+                                context=context,
+                                payload=payload,
+                                workdir=workdir,
+                                max_images=settings.remotion_web_search_max_images,
+                                timeout_s=settings.remotion_web_search_timeout_s,
+                                instruction=revision_instruction,
+                                existing_images=(
+                                    web_index.get(payload["shot_id"])
+                                    if has_existing
+                                    else None
+                                ),
+                            )
+                        except Exception:
+                            logger.warning(
+                                "web image search failed shot=%s",
+                                payload["shot_id"],
+                                exc_info=True,
+                            )
+                            entries = []
+                        if entries:
+                            attach_web_images(payload, entries, replace=has_existing)
+                            searched_entries[payload["shot_id"]] = entries
+                            input_hash = _input_hash(payload)
+                            payload["input_hash"] = input_hash
                     result = await _generate_with_retry(payload)
                     if continuity and (
                         continuity.get("index", 1) > 1 or payload.get("revision")
@@ -921,6 +1035,22 @@ async def generate_remotion_code(
 
     if await cancelled():
         raise TaskCancelled("remotion codegen cancelled by user")
+    used_web_entries: dict[str, list[dict]] = {}
+    for payload, result, error, _cached_code in results:
+        if payload.get("skip") or error or result is None:
+            continue
+        entries = searched_entries.get(payload["shot_id"])
+        if entries:
+            used_web_entries[payload["shot_id"]] = entries
+            web_index[payload["shot_id"]] = entries
+    if used_web_entries:
+        await persist_web_image_assets(
+            session,
+            used_web_entries,
+            episode_id=episode_id,
+            model=model,
+        )
+    save_web_index(workdir, web_index)
     failures: dict[str, str] = {}
     for payload, result, error, _cached_code in results:
         if payload.get("skip"):
@@ -984,7 +1114,15 @@ async def generate_remotion_code(
         subtitles_by_shot[item.shot.shot_id] = chunks
     if await cancelled():
         raise TaskCancelled("remotion codegen cancelled by user")
-    _write_root(workdir, all_rows, shot_by_id, frame_counts, spec, subtitles_by_shot)
+    _write_root(
+        workdir,
+        all_rows,
+        shot_by_id,
+        frame_counts,
+        spec,
+        subtitles_by_shot,
+        shot_styles,
+    )
 
     validation_error = None
     for attempt in range(2):
@@ -1056,7 +1194,13 @@ async def generate_remotion_code(
                 )
             )
             _write_root(
-                workdir, all_rows, shot_by_id, frame_counts, spec, subtitles_by_shot
+                workdir,
+                all_rows,
+                shot_by_id,
+                frame_counts,
+                spec,
+                subtitles_by_shot,
+                shot_styles,
             )
 
     all_rows = list(
@@ -1072,7 +1216,14 @@ async def generate_remotion_code(
             row.error = validation_error
     await session.flush()
 
-    meta = _meta_from_rows(episode, all_rows, workdir, len(shots))
+    meta = _meta_from_rows(
+        episode,
+        all_rows,
+        workdir,
+        len(shots),
+        style_ids=selected_style_ids,
+        group_styles=effective_group_styles,
+    )
     episode.remotion_meta = meta.model_dump()
     episode.current_node = None
     episode.health = "OK" if meta.enabled else "WARNING"
@@ -1181,6 +1332,10 @@ async def start_remotion_codegen(
                 "version": episode.version,
                 "shots": sorted(shot_ids or [shot.id for shot in shots]),
                 "prompt": prompt_hash(),
+                "style_ids": normalize_style_ids(episode.style_ids),
+                "group_styles": resolve_group_styles(
+                    shots, episode.style_ids, episode.group_styles
+                ),
                 "model": settings.deepseek_model,
                 "nonce": uuid4().hex,
             },

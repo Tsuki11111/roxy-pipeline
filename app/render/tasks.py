@@ -44,6 +44,7 @@ def shot_render_hash(spec: EpisodeSpec, item) -> str:
             "renderer": spec.renderer,
             "renderer_version": get_settings().renderer_version,
             "remotion_version": spec.remotion.version if spec.remotion else None,
+            "remotion_style_id": remotion_entry.style_id if remotion_entry else None,
             "remotion_image_digest": spec.remotion.image_digest if spec.remotion else None,
             "remotion_code_hash": remotion_entry.code_hash if remotion_entry else None,
         },

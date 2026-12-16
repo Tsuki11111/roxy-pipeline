@@ -29,6 +29,8 @@ export interface Episode {
   series_id: string;
   title: string;
   topic: string;
+  style_ids: string[];
+  group_styles: Record<string, string>;
   target_duration_s: number;
   estimated_duration_s: number | null;
   duration_source: string;
@@ -248,8 +250,40 @@ export interface RemotionEpisode {
   episode_id: string;
   status: EpisodeStatus;
   health: string;
+  style_ids: string[];
+  group_styles: Record<string, string>;
   meta: Record<string, any> | null;
   shots: RemotionShot[];
+}
+
+export interface VideoStyle {
+  id: string;
+  name: string;
+  name_en: string;
+  tagline: string;
+  description: string;
+  palette: string[];
+  highlights: string[];
+  preview: string | null;
+}
+
+export interface StyleList {
+  default_style_id: string;
+  styles: VideoStyle[];
+}
+
+export interface StyleGroup {
+  key: string;
+  label: string;
+  shot_ids: string[];
+  shot_seqs: number[];
+  style_id: string;
+}
+
+export interface EpisodeStyleState {
+  episode_id: string;
+  style_ids: string[];
+  groups: StyleGroup[];
 }
 
 export interface RemotionCode {

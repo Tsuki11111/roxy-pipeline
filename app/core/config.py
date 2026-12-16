@@ -126,6 +126,10 @@ class Settings(BaseSettings):
     remotion_render_timeout_s: float = 600.0
     remotion_only: bool = True
     remotion_version: str = "4.0.539"
+    # 渲染时由镜头 Agent 自主调用 DeepSeek 联网工具搜索网络图片；失败自动降级。
+    remotion_web_search_enabled: bool = True
+    remotion_web_search_max_images: int = 2
+    remotion_web_search_timeout_s: float = 180.0
     renderer_version: str = "m6.5-black-subtitle"
     asset_storage: str = "local"
     asset_root: str = "./data/assets"

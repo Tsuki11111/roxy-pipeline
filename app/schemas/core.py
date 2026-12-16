@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.agents.script.validation import ValidationResult
 from app.models.core import (
@@ -61,6 +61,8 @@ class EpisodeRead(BaseModel):
     series_id: str
     title: str
     topic: str
+    style_ids: list[str] = Field(default_factory=list)
+    group_styles: dict[str, str] = Field(default_factory=dict)
     target_duration_s: int
     estimated_duration_s: int | None
     duration_source: str
@@ -75,9 +77,20 @@ class EpisodeRead(BaseModel):
     audio_meta: dict | None
     qc_meta: dict | None
     output_meta: dict | None
+    remotion_meta: dict | None = None
     version: int
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("style_ids", mode="before")
+    @classmethod
+    def _none_style_ids(cls, value: object) -> object:
+        return value or []
+
+    @field_validator("group_styles", mode="before")
+    @classmethod
+    def _none_group_styles(cls, value: object) -> object:
+        return value or {}
 
 
 class EpisodeActionAccepted(BaseModel):
@@ -85,6 +98,45 @@ class EpisodeActionAccepted(BaseModel):
     status: EpisodeStatus
     node_key: str
     operation_id: str
+
+
+class EpisodeStyleRequest(BaseModel):
+    style_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class EpisodeGroupStyleRequest(BaseModel):
+    group_key: str = Field(min_length=1, max_length=200)
+    style_id: str = Field(min_length=1, max_length=64)
+
+
+class StyleGroupRead(BaseModel):
+    key: str
+    label: str
+    shot_ids: list[str]
+    shot_seqs: list[int]
+    style_id: str
+
+
+class EpisodeStyleStateRead(BaseModel):
+    episode_id: str
+    style_ids: list[str]
+    groups: list[StyleGroupRead]
+
+
+class StyleRead(BaseModel):
+    id: str
+    name: str
+    name_en: str
+    tagline: str
+    description: str
+    palette: list[str]
+    highlights: list[str]
+    preview: str | None = None
+
+
+class StyleListRead(BaseModel):
+    default_style_id: str
+    styles: list[StyleRead]
 
 
 class LineRevisionRequest(BaseModel):
@@ -309,6 +361,8 @@ class RemotionEpisodeRead(BaseModel):
     episode_id: str
     status: EpisodeStatus
     health: str
+    style_ids: list[str] = Field(default_factory=list)
+    group_styles: dict[str, str] = Field(default_factory=dict)
     meta: dict | None
     shots: list[RemotionShotRead]
 

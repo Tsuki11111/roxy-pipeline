@@ -10,6 +10,7 @@ from app.models.core import Episode, Series, ShotLine
 from app.render.models import EpisodeSpec, RemotionRenderSpec, RemotionShotSpec
 from app.agents.storyboard.loaders import load_script_lines, load_shots
 from app.agents.storyboard.spec_builder import build_episode_spec
+from app.agents.remotion.styles import shot_style_map
 
 
 async def build_episode_render_spec(
@@ -48,6 +49,7 @@ async def build_episode_render_spec(
     meta = episode.remotion_meta or {}
     if meta.get("enabled"):
         shot_meta = meta.get("shots") or {}
+        shot_styles = shot_style_map(shots, episode.style_ids, episode.group_styles)
         mapped = {}
         for shot in shots:
             entry = shot_meta.get(shot.id) or {}
@@ -56,6 +58,7 @@ async def build_episode_render_spec(
             mapped[shot.id] = RemotionShotSpec(
                 composition_id=str(entry["composition_id"]),
                 code_hash=str(entry.get("code_hash") or ""),
+                style_id=shot_styles.get(shot.id, "claude-paper"),
             )
         else:
             if len(mapped) == len(shots) and meta.get("work_dir") and meta.get("version"):

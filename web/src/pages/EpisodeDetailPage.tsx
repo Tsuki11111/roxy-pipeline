@@ -39,9 +39,11 @@ import type {
   ScriptRead,
   Shot,
   StoryboardRead,
+  VideoStyle,
 } from "../types";
 import { episodeStatusMeta, formatDate, formatDuration, statusMeta } from "../ui";
 import EpisodeEditorTab from "./EpisodeEditorTab";
+import StyleTab from "./StyleTab";
 
 const CARD_TYPES = ["chat_bubble", "terminal", "browser", "icon", "pure_text"];
 const POSITIONS = ["left", "right", "center", "none"];
@@ -85,6 +87,7 @@ export default function EpisodeDetailPage() {
   const [focusIssue, setFocusIssue] = useState<QcFocusIssue | null>(null);
   const [activeSince, setActiveSince] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
+  const [styles, setStyles] = useState<VideoStyle[]>([]);
 
   const load = async () => {
     if (!id) return;
@@ -100,6 +103,13 @@ export default function EpisodeDetailPage() {
   useEffect(() => {
     load();
   }, [id]);
+
+  useEffect(() => {
+    api
+      .listStyles()
+      .then((result) => setStyles(result.styles))
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const running =
@@ -162,6 +172,7 @@ export default function EpisodeDetailPage() {
       else await api.confirmStoryboard(id);
       message.success("已确认，进入下一阶段");
       await refresh();
+      if (kind === "script") setActiveTab("style");
     } catch (error) {
       message.error(String(error));
     } finally {
@@ -176,15 +187,33 @@ export default function EpisodeDetailPage() {
       case "SCRIPT_REVIEW":
         items.push({ label: "确认脚本", name: "confirm-script", primary: true });
         break;
-      case "STORYBOARDING":
-        items.push({ label: "生成分镜", name: "generate-storyboard", primary: true });
+      case "STORYBOARDING": {
+        const hasStoryboard = Boolean(
+          episode.storyboard_meta?.generated_at ||
+            episode.storyboard_meta?.shot_count,
+        );
+        items.push(
+          hasStoryboard
+            ? { label: "重新生成分镜", name: "regenerate-storyboard", primary: true }
+            : { label: "生成分镜", name: "generate-storyboard", primary: true },
+        );
         items.push({ label: "确认分镜", name: "confirm-storyboard" });
-        items.push({ label: "重生成分镜", name: "regenerate-storyboard" });
         break;
-      case "VOICING":
-        items.push({ label: "开始配音", name: "voice", primary: true });
-        items.push({ label: "重试配音", name: "retry-voice" });
+      }
+      case "VOICING": {
+        const hasAudio = Boolean(
+          episode.audio_path ||
+            episode.audio_meta?.generated_at ||
+            episode.audio_meta?.lines?.length,
+        );
+        const failed = episode.health === "FAILED";
+        items.push({
+          label: failed ? "重试配音" : hasAudio ? "重新配音" : "开始配音",
+          name: "voice",
+          primary: true,
+        });
         break;
+      }
       case "ALIGNING":
         items.push({ label: "开始对齐", name: "align", primary: true });
         items.push({ label: "重试对齐", name: "retry-align" });
@@ -201,7 +230,10 @@ export default function EpisodeDetailPage() {
         items.push({ label: "重新生成发布包", name: "package" });
         break;
     }
-    if (episode.health === "FAILED") {
+    if (
+      episode.status !== "PUBLISHED" &&
+      (episode.health === "FAILED" || episode.status === "CANCELLED")
+    ) {
       items.push({ label: "续跑", name: "resume", primary: true });
     }
     return items;
@@ -288,6 +320,12 @@ export default function EpisodeDetailPage() {
   const elapsed = activeSince
     ? Math.max(0, Math.floor((Date.now() - activeSince) / 1000))
     : 0;
+  const selectedStyleNames = (episode.style_ids ?? []).map(
+    (styleId) => styles.find((style) => style.id === styleId)?.name ?? styleId,
+  );
+  const styleName = selectedStyleNames.length
+    ? selectedStyleNames.join("、")
+    : "Claude 暖纸（默认）";
 
   return (
     <Space direction="vertical" size={18} className="page-stack">
@@ -376,12 +414,19 @@ export default function EpisodeDetailPage() {
           {
             key: "overview",
             label: "概览",
-            children: <Overview episode={episode} />,
+            children: <Overview episode={episode} styleName={styleName} />,
           },
           {
             key: "script",
             label: "脚本",
             children: <ScriptTab episode={episode} refreshKey={refreshKey} onChanged={refresh} />,
+          },
+          {
+            key: "style",
+            label: "风格",
+            children: (
+              <StyleTab episode={episode} refreshKey={refreshKey} onChanged={refresh} />
+            ),
           },
           {
             key: "storyboard",
@@ -422,6 +467,7 @@ export default function EpisodeDetailPage() {
                 focusShotSeq={focusShotSeq}
                 focusIssue={focusIssue}
                 onIssueHandled={() => setFocusIssue(null)}
+                styleName={styleName}
               />
             ),
           },
@@ -436,7 +482,13 @@ export default function EpisodeDetailPage() {
   );
 }
 
-function Overview({ episode }: { episode: Episode }) {
+function Overview({
+  episode,
+  styleName,
+}: {
+  episode: Episode;
+  styleName: string;
+}) {
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
       <Card>
@@ -450,6 +502,7 @@ function Overview({ episode }: { episode: Episode }) {
           </Descriptions.Item>
           <Descriptions.Item label="健康">{episode.health}</Descriptions.Item>
           <Descriptions.Item label="当前节点">{episode.current_node ?? "—"}</Descriptions.Item>
+          <Descriptions.Item label="视频风格">{styleName}</Descriptions.Item>
           <Descriptions.Item label="AI 预估时长">
             {episode.estimated_duration_s
               ? `${episode.estimated_duration_s} 秒（${episode.duration_source === "ai" ? "AI 估算" : episode.duration_source === "fallback" ? "字符数兜底" : "旧数据"}）`

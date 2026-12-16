@@ -13,7 +13,7 @@
 **本地单机 AI 科普视频工具**：从文章导入、AI 拆解润色、分镜，到逐句 TTS、Remotion 逐镜头渲染、ffmpeg 拼接和质检的全自动流水线。默认 SQLite + 本地文件系统 + 单个 Redis，前端由 FastAPI 直接托管。
 
 **定位**：个人自用、Windows 单机运行；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守[需求文档第 11 章](docs/AI科普视频Agent系统需求分析文档.md)。
-**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M4.3 规则/DeepSeek 多模态质检 + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）已跑通；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
+**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M4.3 规则/DeepSeek 多模态质检 + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索已跑通；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 
 ---
 
@@ -85,6 +85,8 @@ workflow       agent           media         asset         render
 | M5.1 局部修改/续跑/发布包 | ✅ 单句修订、镜头缓存、通用续跑、stale reconciler、本地发布包、时间戳输出目录 |
 | Web 控制台 | ✅ 总览、视频期流程动作、脚本/分镜/音频/QC/发布包、资产生成与审批、分镜时间线编辑器 |
 | M6 Remotion 代码生成 Agent | ✅ 每镜头 DeepSeek 生成自由 TSX + Docker 沙箱校验/渲染 + 镜头级缓存；Playwright 已移除 |
+| M8 视频风格 | ✅ 脚本确认后可选 16 种风格（Claude 暖纸 + mg-styles-15 的 15 种 MIT 风格）；风格列表多选、分镜组固定风格、按组局部重生成 |
+| 渲染联网图片 | ✅ Remotion 生成前由镜头 Agent 自主调用 DeepSeek `deepseek_web_search` 搜索并下载网络图片，规范化后入库 `web_image`，通过 `staticFile` 渲染进镜头；搜索失败自动降级 |
 | M5.2 成本与监控 | ⏳ token/TTS 成本报表、告警与运维面板 |
 
 ## 界面预览
@@ -298,8 +300,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 页面：总览、视频期列表/详情、资产库。
 - 详情页可直接导入/润色文稿、生成与确认分镜、配音、对齐、QC、渲染、发布包和发布，运行中显示节点进度并支持取消。
 - 详情页「剪辑」tab 是分镜时间线编辑器：成片预览 + 镜头时间线 + 视觉属性面板；可改卡片类型/文案、角色立绘/位置、背景、动作和入场方向，保存后只重渲染受影响镜头。
+- 详情页「风格」tab 在脚本确认后可从 16 种视频风格中多选，并为每个分镜组固定一种风格；同一视频可混用多种风格。切换时只重生成受影响分镜组的 Remotion 代码并自动重渲染。
 - 「镜头属性」顶部可直接写修改说明交给 Remotion Agent，只重生成当前镜头代码并自动重渲染；质检 Tab 的「去修复」会把问题、建议和证据帧自动带入这个输入框。
-- 资产库支持按文稿生成素材、审批/拒绝、DeepSeek 图片检查。
+- 资产库支持按文稿生成素材、审批/拒绝、DeepSeek 图片检查；表格展示缩略图，点击缩略图或「预览」可打开大图并查看类型、尺寸、来源、reuse_key、来源链接/许可、Prompt 与文件路径。
+- 渲染时联网搜索到的网络图片以 `type=web_image`、`source=web_search`、`CANDIDATE` 状态出现在资产库；弹窗展示来源页面与许可信息，可在发布前审核/拒绝。
 - 质检 Tab 显示问题证据帧；带镜头号的问题可直接「去修复」跳到剪辑 Tab 对应镜头，调整角色高度/缩放/底部距离后保存并重渲染。
 - 生产构建：`npm run build`，产物在 `web/dist/`。
 
@@ -328,7 +332,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 全部镜头 READY 后 `remotion_meta.enabled=true`，后续 `POST /actions/rerender` 自动走 Remotion；新期在配音/对齐完成后会**自动排队 Remotion codegen 再渲染**（`REMOTION_AUTO_CODEGEN=true`），失败或未全部 READY 时标记失败、不渲染（不再有 Playwright 回退）。
 - 生成过程中可在编辑器点「取消生成」，或调用 `POST /api/v1/episodes/{id}/actions/cancel-remotion`；已就绪的旧代码会保留。
 - 单镜头修改：`POST /api/v1/episodes/{id}/remotion/shots/{shot_id}/revise`，把当前 TSX 和修改说明交给 Agent，只重生成该镜头并在成功后自动重渲染；编辑器里的「提交修改并重渲染」用的就是这个接口。
-- 渲染缓存键包含 renderer、Remotion 版本、镜像 digest 和该镜头 code hash，只失效受影响的镜头。
+- 渲染缓存键包含 renderer、Remotion 版本、镜像 digest、该镜头 code hash 和该镜头 style id，只失效受影响的镜头。
+- **渲染时联网图片搜索**：每个镜头生成前，Agent 会调用 DeepSeek 服务端联网工具 `deepseek_web_search` 自主判断该镜头是否需要真实网络图片（实拍/历史图像/科学示意图等）；需要时联网搜索可下载的图片 URL，由宿主 Python 下载、校验并规范化（长边 ≤1600px）到 `data/assets/web_image/` 和 workdir `public/assets/`，同时入库为 `web_image` 候选资产（记录来源页、站点、许可、原图 URL），再作为 `web_images` 交给 Remotion Agent 用 `Img` + `staticFile` 放进画面。沙箱仍无网络，生成代码禁止引用任何外链；搜索/下载失败会自动降级，不影响生成。
+- 联网搜索配置：`REMOTION_WEB_SEARCH_ENABLED=true`（关闭后完全走原有的纯代码生成）、`REMOTION_WEB_SEARCH_MAX_IMAGES=2`（每镜头最多几张）、`REMOTION_WEB_SEARCH_TIMEOUT_S=180`。已生成网络图片的镜头会把 `web_images.json` 存在 workdir，重跑时恢复文件并复用镜头缓存；修改镜头说明会重新询问是否替换图片。
+
+### 视频风格（多选与分镜组固定）
+
+- 脚本确认后，详情页「风格」Tab 可从 16 种风格中多选：默认 **Claude 暖纸** + 来自 [Vincentwei1021/mg-styles-15](https://github.com/Vincentwei1021/mg-styles-15) 的 15 种 MG 风格（MIT，含扁平矢量、线条动画、等轴 2.5D、3D 渲染质感、逐帧手绘·线条沸腾、拼贴剪贴、液态流动、形变动画、几何包豪斯、复古合成波、极光玻璃拟态、综艺花字、粗描边贴纸科普、像素风、赛博 HUD）。
+- 每个分镜组固定一种风格；未单独指定的分组按所选风格顺序循环分配。同一分镜组的所有镜头共用该风格，不同分镜组可混用多种风格；风格只影响 Remotion 画面，不改脚本、分镜和配音。
+- 相关 API：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`{"style_ids": [...]}`）、`PUT /api/v1/episodes/{id}/style/group`（`{"group_key": "...", "style_id": "..."}`）。
+- 风格指南在 `prompts/remotion/styles/*.md`；Python 生成 Root 时按镜头包 `<StyleProvider styleId={...}>`，`Stage`/`PaperCard` 自动换肤。切换风格列表或分镜组风格时只重新生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。
+- 风格预览图在 `web/public/styles/`：15 张 MG 缩略图来自 mg-styles-15（许可证与署名见该目录 `README.md` / `LICENSE-mg-styles-15.txt`），`claude-paper.svg` 为自制预览。
 
 构建沙箱镜像（仓库根目录）：
 
@@ -340,10 +354,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/build_remotion.p
 - Docker 必须可用；镜像 tag 与 `REMOTION_IMAGE` 一致（默认 `roxy-remotion:4.0.539`）。
 - 沙箱无网络、只读根文件系统、非 root、限制 CPU/内存/PID；生成代码只写 `tmp/remotion/<episode_id>/`，不进仓库。
 - 运行容器带 `--init`、内存/swap 上限和限容 tmpfs；超时会主动删除容器，启动脚本会清理已退出的沙箱容器。
-- 生成代码受 Skill 约束：单镜头 ≤9000 字符、浅底深字、有角色必须出现；画面文字用 `PaperCard` Claude 暖纸卡（6 种样式、4 种纸色），约 1/3 镜头纯演示不放卡；切换配方在 slide/zoom/flip/drop/reveal/push 中轮换，位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°。
-- 背景与字幕：背景使用 Claude 纸墨语言（暖纸舞台 + 底部浅阴影）；字幕为深色半透明底、白字圆角字幕条。
+- 生成代码受 Skill 约束：单镜头 ≤7000 字符/180 行；画面文字用 `PaperCard`（6 种版式、4 种纸色，皮肤随当前风格自动变化），约 1/3 镜头纯演示不放卡；切换配方在 slide/zoom/flip/drop/reveal/push 中轮换，位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°。
+- 背景与字幕：`Stage` 按镜头所属分镜组的 `StyleProvider` 渲染对应风格背景（默认 Claude 暖纸：纸纹 + 底部浅阴影 + 手绘星）；字幕始终为深色半透明底、白字圆角字幕条。
 - 有角色的镜头必须有动效：从屏幕外冲入、呼吸轻摆、至少一次手势/让位；静态 `<Character>` 会被生成检查拦下。
-- 视觉风格必须服务内容：同一期统一色调、材质、线条和图形语言；禁止与主题无关的赛博霓虹/故障/机器人装饰。
+- 风格指南：每个镜头只按所属分镜组的风格指南（`prompts/remotion/styles/<id>.md`）配色/材质/线条/图形/动效；同组保持一致、跨组可混用；除所选风格自身的标志性视觉外，禁止与主题无关的赛博霓虹/故障/机器人装饰。
 - 字幕由 Python 生成 Root 时统一叠加 `SubtitleTrack`，按句级时间轴显示；生成代码不画字幕。
 - 改动 `infra/remotion/template/` 后需要重新构建镜像，沙箱才会使用新组件。
 - Remotion 许可：个人/非商业项目免费；商用需另行获得 Remotion 授权。
@@ -406,6 +420,7 @@ Celery/Redis worker 已在快速开始中给出启动命令；Web 控制台见�
 
 - 仓库**不包含**受版权保护的角色参考图、立绘、BGM 或未授权字体；洛琪希资产包由使用者本地提供并遵守非商业同人约束。
 - 洛琪希等版权角色立绘由用户提供；Seedream 只做背景/舞台/演示物件，不能复刻洛琪希。
+- 渲染时联网搜索到的图片只作为候选素材入库并记录来源/许可；公开发布前请自行确认图片许可、署名要求与水印情况（提示词已要求避开带水印图库预览图和未授权版权角色，但不能替代人工审核）。
 - Seedream 实测会对洛琪希名称、参考图或高度相似特征触发版权过滤；不要尝试绕过。
 - 公开仓库只保留文字规格和后续的原创占位素材（占位素材尚未创建）。
 - 许可证待定；在选定前保留所有权利。

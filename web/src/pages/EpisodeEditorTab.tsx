@@ -89,6 +89,7 @@ interface Props {
   focusShotSeq?: number | null;
   focusIssue?: QcFocusIssue | null;
   onIssueHandled?: () => void;
+  styleName?: string;
 }
 
 export default function EpisodeEditorTab({
@@ -98,6 +99,7 @@ export default function EpisodeEditorTab({
   focusShotSeq,
   focusIssue,
   onIssueHandled,
+  styleName,
 }: Props) {
   const { message, modal } = App.useApp();
   const [form] = Form.useForm();
@@ -647,13 +649,16 @@ export default function EpisodeEditorTab({
       <Card
         title="Remotion 渲染"
         extra={
-          remotion?.meta?.status === "generating" ? (
-            <Tag color="processing">生成中</Tag>
-          ) : remotion?.meta?.enabled ? (
-            <Tag color="green">Remotion 默认</Tag>
-          ) : (
-            <Tag color="gold">Remotion 未就绪</Tag>
-          )
+          <Space size={8}>
+            <Tag color="purple">风格：{styleName ?? "Claude 暖纸（默认）"}</Tag>
+            {remotion?.meta?.status === "generating" ? (
+              <Tag color="processing">生成中</Tag>
+            ) : remotion?.meta?.enabled ? (
+              <Tag color="green">Remotion 默认</Tag>
+            ) : (
+              <Tag color="gold">Remotion 未就绪</Tag>
+            )}
+          </Space>
         }
       >
         <Space direction="vertical" size={12} style={{ width: "100%" }}>

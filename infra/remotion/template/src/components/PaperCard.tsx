@@ -1,15 +1,8 @@
 import type {CSSProperties, ReactNode} from 'react';
-import {CLAY, FONT_FAMILY, FONT_SERIF, INK, INK_SOFT, PAPER_DEEP, PAPER_LIGHT} from '../theme';
+import {useEpisodeStyle} from './StyleTheme';
+import type {PaperTone, PaperVariant} from './StyleTheme';
 
-export type PaperVariant =
-  | 'note'
-  | 'quote'
-  | 'index'
-  | 'letter'
-  | 'sticky'
-  | 'specimen';
-
-export type PaperTone = 'cream' | 'sand' | 'peach' | 'sage';
+export type {PaperTone, PaperVariant} from './StyleTheme';
 
 interface Props {
   text?: string;
@@ -35,22 +28,6 @@ interface Props {
   style?: CSSProperties;
 }
 
-const TONES: Record<PaperTone, {paper: string; border: string}> = {
-  cream: {paper: PAPER_LIGHT, border: 'rgba(35,32,27,0.28)'},
-  sand: {paper: PAPER_DEEP, border: 'rgba(35,32,27,0.18)'},
-  peach: {paper: '#f2dccd', border: 'rgba(35,32,27,0.14)'},
-  sage: {paper: '#e3e8dc', border: 'rgba(35,32,27,0.16)'},
-};
-
-const RADIUS: Record<PaperVariant, string> = {
-  note: '6px 16px 8px 14px',
-  quote: '4px 12px 5px 10px',
-  index: '4px 8px 4px 8px',
-  letter: '3px 6px 3px 6px',
-  sticky: '2px 10px 3px 8px',
-  specimen: '6px 18px 8px 16px',
-};
-
 const Star = ({color}: {color: string}) => (
   <svg
     width={30}
@@ -67,6 +44,29 @@ const Star = ({color}: {color: string}) => (
     />
   </svg>
 );
+
+const CornerBrackets = ({color}: {color: string}) => {
+  const common: CSSProperties = {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+    borderColor: color,
+    borderStyle: 'solid',
+    opacity: 0.85,
+  };
+  return (
+    <>
+      <span style={{...common, left: 8, top: 8, borderWidth: '2px 0 0 2px'}} />
+      <span style={{...common, right: 8, top: 8, borderWidth: '2px 2px 0 0'}} />
+      <span
+        style={{...common, left: 8, bottom: 8, borderWidth: '0 0 2px 2px'}}
+      />
+      <span
+        style={{...common, right: 8, bottom: 8, borderWidth: '0 2px 2px 0'}}
+      />
+    </>
+  );
+};
 
 const marked = (text: string, mark: string | undefined, accent: string): ReactNode => {
   if (!mark || !text.includes(mark)) return text;
@@ -100,7 +100,7 @@ export const PaperCard = ({
   minHeight = 380,
   variant = 'note',
   tone = 'cream',
-  accent = CLAY,
+  accent,
   opacity = 1,
   scale = 1,
   translateX = 0,
@@ -111,7 +111,10 @@ export const PaperCard = ({
   zIndex = 8,
   style,
 }: Props) => {
-  const palette = TONES[tone];
+  const theme = useEpisodeStyle();
+  const card = theme.card;
+  const palette = card.tones[tone];
+  const accentColor = accent ?? card.accent;
   const items = lines ?? (text ? [text] : []);
 
   const body =
@@ -136,17 +139,17 @@ export const PaperCard = ({
           ? '0 0 26px'
           : '38px 42px 36px',
     boxSizing: 'border-box',
-    borderRadius: RADIUS[variant],
+    borderRadius: card.variantRadius[variant],
     background: palette.paper,
-    border: `1px solid ${palette.border}`,
-    boxShadow:
-      '10px 14px 0 rgba(35,32,27,0.05), 0 18px 42px rgba(35,32,27,0.09)',
+    border: `${card.borderWidth}px solid ${palette.border}`,
+    boxShadow: card.boxShadow,
+    backdropFilter: card.backdropFilter,
     transform: `perspective(1400px) translate(${translateX}px, ${translateY}px) scale(${scale}) rotate(${rotate}deg) rotateY(${rotateY}deg)`,
     transformOrigin: 'center center',
     opacity,
     zIndex,
     overflow: 'hidden',
-    color: INK,
+    color: card.text,
     clipPath:
       reveal < 1 ? `inset(0 ${Math.max(0, (1 - reveal) * 100)}% 0 0)` : undefined,
   };
@@ -154,11 +157,8 @@ export const PaperCard = ({
   const texture: CSSProperties = {
     position: 'absolute',
     inset: 0,
-    backgroundImage:
-      'radial-gradient(rgba(35,32,27,0.035) 0.6px, transparent 0.6px)',
-    backgroundSize: '5px 5px',
-    opacity: 0.7,
     pointerEvents: 'none',
+    ...(card.texture ?? {}),
   };
 
   const textStyle: CSSProperties = {
@@ -167,11 +167,11 @@ export const PaperCard = ({
     display: 'flex',
     flexDirection: 'column',
     gap: 14,
-    fontFamily: FONT_SERIF,
+    fontFamily: card.bodyFont,
     fontSize: body,
-    fontWeight: 500,
-    lineHeight: 1.78,
-    letterSpacing: 0.4,
+    fontWeight: card.bodyWeight,
+    lineHeight: card.lineHeight,
+    letterSpacing: card.letterSpacing,
   };
 
   return (
@@ -183,7 +183,8 @@ export const PaperCard = ({
         zIndex: Math.max(zIndex, Number(style?.zIndex) || 0, 8),
       }}
     >
-      <div style={texture} />
+      {card.texture ? <div style={texture} /> : null}
+      {card.cornerBrackets ? <CornerBrackets color={accentColor} /> : null}
 
       {variant === 'specimen' && (
         <div
@@ -193,8 +194,8 @@ export const PaperCard = ({
             justifyContent: 'space-between',
             padding: '24px 34px 15px',
             borderBottom: `1px solid ${palette.border}`,
-            color: INK_SOFT,
-            fontFamily: FONT_FAMILY,
+            color: card.muted,
+            fontFamily: card.titleFont,
             fontSize: 16,
             letterSpacing: 2,
           }}
@@ -208,10 +209,10 @@ export const PaperCard = ({
         <div
           style={{
             position: 'relative',
-            fontFamily: FONT_SERIF,
+            fontFamily: card.bodyFont,
             fontSize: 120,
             lineHeight: 0.7,
-            color: accent,
+            color: accentColor,
             opacity: 0.32,
             marginBottom: 14,
           }}
@@ -226,7 +227,7 @@ export const PaperCard = ({
             position: 'relative',
             height: 4,
             width: 86,
-            background: accent,
+            background: accentColor,
             marginBottom: 26,
           }}
         />
@@ -240,7 +241,7 @@ export const PaperCard = ({
             top: 36,
             bottom: 34,
             width: 1,
-            background: `${accent}55`,
+            background: `${accentColor}55`,
           }}
         />
       )}
@@ -250,17 +251,19 @@ export const PaperCard = ({
           style={{
             position: 'relative',
             marginBottom: 22,
-            color: INK_SOFT,
-            fontFamily: FONT_FAMILY,
+            color: card.muted,
+            fontFamily: card.titleFont,
             fontSize: 17,
-            letterSpacing: 2,
+            letterSpacing: card.titleLetterSpacing ?? 2,
           }}
         >
           {title}
         </div>
       )}
 
-      {(variant === 'note' || variant === 'specimen') && <Star color={accent} />}
+      {(variant === 'note' || variant === 'specimen') && card.star ? (
+        <Star color={accentColor} />
+      ) : null}
 
       <div
         style={{
@@ -269,7 +272,7 @@ export const PaperCard = ({
         }}
       >
         {items.map((line, index) => (
-          <div key={index}>{marked(line, mark, accent)}</div>
+          <div key={index}>{marked(line, mark, accentColor)}</div>
         ))}
       </div>
 
@@ -282,13 +285,16 @@ export const PaperCard = ({
             margin: '30px 34px 0',
             paddingTop: 14,
             borderTop: `1px solid ${palette.border}`,
-            color: INK_SOFT,
-            fontFamily: FONT_FAMILY,
+            color: card.muted,
+            fontFamily: card.titleFont,
             fontSize: 15,
             letterSpacing: 1.5,
           }}
         >
-          <span>{meta ?? 'Claude style'}</span>
+          <span>
+            {meta ??
+              (theme.id === 'claude-paper' ? 'Claude style' : theme.name)}
+          </span>
           <span>{items.join('').length} 字</span>
         </div>
       )}
@@ -298,8 +304,8 @@ export const PaperCard = ({
           style={{
             position: 'relative',
             marginTop: 28,
-            color: INK_SOFT,
-            fontFamily: FONT_FAMILY,
+            color: card.muted,
+            fontFamily: card.titleFont,
             fontSize: 16,
             letterSpacing: 1.5,
           }}

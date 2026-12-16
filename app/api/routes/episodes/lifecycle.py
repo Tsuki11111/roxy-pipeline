@@ -29,26 +29,26 @@ from app.workflow.state_machine import InvalidTransition, transition_episode
 
 router = APIRouter(prefix="/api/v1/episodes", tags=["episodes"])
 
-async def _transition(
-    session: AsyncSession, episode_id: str, target: EpisodeStatus
-) -> Episode:
-    try:
-        episode = await transition_episode(session, episode_id, target)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except InvalidTransition as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    await session.commit()
-    await session.refresh(episode)
-    return episode
-
 
 @router.post("/{episode_id}/actions/cancel", response_model=EpisodeRead)
 async def cancel_episode(
     episode_id: str,
     session: AsyncSession = Depends(get_session),
 ) -> Episode:
-    return await _transition(session, episode_id, EpisodeStatus.CANCELLED)
+    episode = await session.get(Episode, episode_id, with_for_update=True)
+    if episode is None:
+        raise HTTPException(status_code=404, detail="episode not found")
+    previous = episode.status
+    try:
+        episode = await transition_episode(
+            session, episode_id, EpisodeStatus.CANCELLED
+        )
+    except InvalidTransition as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    episode.cancelled_from = previous.value
+    await session.commit()
+    await session.refresh(episode)
+    return episode
 
 
 @router.post("/{episode_id}/actions/publish", response_model=EpisodeRead)

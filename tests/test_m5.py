@@ -126,6 +126,49 @@ async def test_resume_failed_voice(client, episode, session, tmp_path, monkeypat
     assert body["status"] == "VOICING"
 
 
+async def test_resume_cancelled_episode_restores_recorded_stage(
+    client, episode, session, tmp_path, monkeypatch
+):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"], tmp_path, monkeypatch)
+    row = await session.get(Episode, ep["id"])
+    row.status = EpisodeStatus.CANCELLED
+    row.health = "FAILED"
+    row.cancelled_from = EpisodeStatus.VOICING.value
+    await session.commit()
+
+    response = await client.post(f"/api/v1/episodes/{ep['id']}/actions/resume")
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["node_key"] == "voice.episode"
+    assert body["status"] == "VOICING"
+    await session.refresh(row)
+    assert row.status == EpisodeStatus.VOICING
+    assert row.cancelled_from is None
+
+
+async def test_resume_cancelled_episode_infers_stage_from_storyboard(
+    client, episode, session, tmp_path, monkeypatch
+):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"], tmp_path, monkeypatch)
+    row = await session.get(Episode, ep["id"])
+    row.status = EpisodeStatus.CANCELLED
+    row.health = "FAILED"
+    row.cancelled_from = None
+    row.storyboard_meta = {
+        "generated_at": "2026-12-16T00:00:00+00:00",
+        "shot_count": 2,
+    }
+    await session.commit()
+
+    response = await client.post(f"/api/v1/episodes/{ep['id']}/actions/resume")
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["node_key"] == "voice.episode"
+    assert body["status"] == "VOICING"
+
+
 async def test_reconciler_marks_stale_node_failed(
     episode, session, db, monkeypatch, tmp_path
 ):

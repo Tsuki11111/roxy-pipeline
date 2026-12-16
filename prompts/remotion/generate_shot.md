@@ -18,6 +18,13 @@ $shot_json
 
 $assets_json
 
+## 网络图片（web_images，可选素材）
+
+- 输入 JSON 里的 `web_images` 是生成前 Python 用 DeepSeek 联网搜索并下载到本地的网络图片（实拍/历史图像/科学示意图等）；它们同时也出现在 `assets` 列表里，`kind` 为 `web_image`。
+- 如果 `web_images` 非空：优先把其中相关的网络图片真正用进画面，作为画面主体的实拍/参考图（用 `import {Img, staticFile} from 'remotion'` 的 `<Img src={staticFile("assets/...")} ... />` 展示，放在安全区内，加圆角/边框/轻微阴影融入当前风格，可配合轻微的推近或漂浮动画），不要完全忽略，也不要再手绘一个照片级假图替代它。
+- 网络图片和所有素材都只能通过 `staticFile` 引用，禁止使用外链 URL 或 `web_images` 之外的网络地址；不要用原生 `<img>` 直接加载远程地址。
+- 网络图片不能遮挡角色、卡片文字或压到 y 940–1080 字幕区；有角色时仍要遵守构图安全区。如果台词或修改说明要求不用图片，可以忽略 `web_images`。
+
 ## 上一镜头结尾（用于衔接，可为空）
 
 $previous_tail
@@ -36,7 +43,7 @@ $error_feedback
 
 ## 卡片与动效硬规则
 
-- 不使用 `TerminalCard`/`Card`/`Label`/`Caption`/`Board`；画面文字统一用 `PaperCard`（Claude 暖纸卡）。
+- 不使用 `TerminalCard`/`Card`/`Label`/`Caption`/`Board`；画面文字统一用 `PaperCard`（会按当前视频风格自动换肤）。
 - **卡片按需**：不是每个镜头都要卡片，纯演示镜头可以完全不放；一期至少 1/3 镜头不放卡，有卡镜头不超过 2/3。
 - 输入 JSON 的 `card_style` 已排期：为 `null` 时**禁止使用 PaperCard**，做纯演示镜头；非 null 时给出 `variant`/`tone`/`transition`，用卡必须严格遵守，也可以不用卡。
 - 卡片风格轮换：`note`/`quote`/`index`/`letter`/`sticky`/`specimen`；`tone` 在 `cream`/`sand`/`peach`/`sage` 中；按 `card_style` 实现，不要自己换。
@@ -55,11 +62,11 @@ $error_feedback
 - 停留要有呼吸/轻摆（`offsetX` 用 `Math.sin(frame/18)*(4–10)`）；卡片或关键图形出现时至少做一次手势/前倾/让位（offsetX ±20–60 或 scale 1.01–1.04）。
 - 角色可以被卡片局部遮挡，但不能盖住卡片文字；同一镜头只用一张角色图。
 
-## 风格硬规则
+## 视频风格硬规则
 
-- 卡片统一用 Claude 纸卡语言：暖纸、墨字、陶土/鼠尾草少量强调、宋体标题、细线、手绘星或下划线；不要深色玻璃、霓虹、终端 UI。
-- 背景由 `Stage` 统一提供暖纸底色，不要传 `bg`/`floor`，不要木地板或深色舞台。
-- 同一期保持纸/墨/陶土家族；variant/tone 可以变化，但不要突然变成写实照片或终端控制台。
+- 画面配色、材质、背景、卡片皮肤、演示图形语言和动效气质严格按用户消息末尾的「当前视频风格指南」执行；该指南会覆盖默认的 Claude 暖纸视觉。
+- 背景由 `Stage` 自动渲染当前风格主题，不要传 `bg`/`floor`，不要自己铺满屏背景。
+- 卡片皮肤由 `PaperCard` 按当前风格自动换肤；只传 `variant`/`tone`/`transition` 等结构属性，不要用 `style` 覆盖背景/文字颜色。
 - 演示图形仍要内容准确：讲天空就画天空/光谱，讲 Agent 就画节点/流程；图形优先抽象示意，不要伪造照片级细节。
 
 请只输出 JSON：{"schema_version":"1","component_name":"$component_name","code":"完整 TSX 文件内容","summary":"一句话说明"}。

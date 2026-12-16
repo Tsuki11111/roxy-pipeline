@@ -31,14 +31,15 @@ description: 为单个分镜生成可编译的 Remotion/React 镜头组件（自
 - 1920×1080、25fps；`durationInFrames` 已由 Python 注入 Composition，组件只按 `useCurrentFrame()` 渲染。
 - 可用依赖：`react`、`remotion`、`@remotion/*`、`../components/*`、`../theme`。
 - 固定组件库（可选）：
-  - `Stage`：Claude 暖纸背景（纸纹、底部浅阴影、手绘星）；直接包 children，不要传 `bg`/`floor`。
+  - `Stage`：当前集视频风格背景（由 Python 注入的 `StyleProvider` 自动换肤：默认 Claude 暖纸，其他风格按「当前视频风格指南」呈现）；直接包 children，不要传 `bg`/`floor`，不要自己铺满屏背景。
   - `Character`：立绘；`src` 用资产清单里的 `staticFile` 名，支持 `side`（left/center/right）/`height`/`bottom`/`offsetX`/`opacity`/`blur`/`scale`/`rotate`。
-  - `PaperCard`：**Claude 纸卡**；`variant` 支持 `note`/`quote`/`index`/`letter`/`sticky`/`specimen`，`tone` 支持 `cream`/`sand`/`peach`/`sage`；支持 `text`/`lines`/`title`/`meta`/`mark`、`left`/`top`/`width`/`minHeight`、`opacity`/`scale`/`translateX`/`translateY`/`rotate`/`rotateY`/`reveal`、`accent`。
+  - `PaperCard`：文字卡片；会按当前风格自动换肤（默认 Claude 纸卡）。`variant` 支持 `note`/`quote`/`index`/`letter`/`sticky`/`specimen`，`tone` 支持 `cream`/`sand`/`peach`/`sage`；支持 `text`/`lines`/`title`/`meta`/`mark`、`left`/`top`/`width`/`minHeight`、`opacity`/`scale`/`translateX`/`translateY`/`rotate`/`rotateY`/`reveal`、`accent`。不要用 `style` 覆盖卡片配色。
   - `Overlay`、`Progress`、`AgentLoop`、`ToolChips`、`RobotIcon`。
 - **卡片不是每个镜头都必须有**：纯图形/演示镜头可以完全不放卡；按内容需要决定。
 - **不要使用 `TerminalCard`/`Label`/`Caption`/`Card`/`Board`**：画面文字统一用 `PaperCard`；终端卡、旧白卡、关键词标签、黑板卡全部删掉。
 - **不要自己画底部字幕**：Python 会在 Root 里统一叠加 `SubtitleTrack`（bottom 40）。生成代码不要 import `Subtitle`，也不要在 y > 940 放文字或图表。
 - 资产只能使用输入 JSON 的 `assets` 列表中的 `static_file`，写法：`staticFile("assets/xxx.png")`。不要引用 `public/` 以外的路径，不要外链 URL。
+- `web_images` 是 Python 在生成前用 DeepSeek 联网搜索并下载到本地的网络图片（同时出现在 `assets`，`kind` 为 `web_image`）。非空时优先把相关的图片用 `<Img src={staticFile("assets/...")} ... />`（`Img` 从 `remotion` 导入）真正用进画面，加圆角/边框/轻微阴影融入当前风格；不要用原生 `<img>` 直接加载远程地址，也不要引用 `web_images` 之外的网络 URL。图片仍要放在安全区内，不遮挡角色、卡片文字和底部字幕。
 - 不能新增 npm 依赖；不能使用 `node:*`、`fs`、`child_process`、`http`、`https`、`net`、`eval`、`Function`、动态 `import()` 或 `process`。
 - 不能使用 `Date.now()`、`Math.random()`、CSS `@keyframes`/`transition`/`animation`；所有动画必须由 `useCurrentFrame()`、`interpolate()`、`spring()` 计算，保证确定性。
 
@@ -57,25 +58,25 @@ description: 为单个分镜生成可编译的 Remotion/React 镜头组件（自
 - 卡片与演示可以交替（卡退场 → 演示入场），也可以并置（卡占一侧、演示占另一侧）；同一期两种都用。
 - 底部 y 940–1080 只留给 Python 叠加的字幕，不放卡片/图形。
 
-## 卡片风格（强约束）
+## 卡片结构（强约束）
 
-`PaperCard` 有 6 种纸卡样式，按内容轮换，不要整期只用一种：
+`PaperCard` 有 6 种版式，按内容轮换，不要整期只用一种（视觉皮肤已由当前风格自动换肤）：
 
-- `note`：暖纸解释卡，细墨线边框 + 手绘星；适合一段完整解释。
-- `quote`：稍深的纸色 + 大号宋体引号；适合一句结论、引用或自问自答。
-- `index`：顶部陶土短线 + 横向行线；适合步骤、清单、两三条要点。
-- `letter`：信纸版式，左侧陶土边线和宽留白；适合叙述、回忆、较长段落。
-- `sticky`：浅桃色便签，轻阴影；适合一句提醒或旁注。
+- `note`：解释卡，适合一段完整解释。
+- `quote`：大号引号 + 结论；适合一句结论、引用或自问自答。
+- `index`：顶部短线 + 横向行线；适合步骤、清单、两三条要点。
+- `letter`：信纸版式，左侧边线和宽留白；适合叙述、回忆、较长段落。
+- `sticky`：便签版式，轻阴影；适合一句提醒或旁注。
 - `specimen`：样本卡，上下细线与标题/字数；适合“概念样本、定义、对照”。
 
 - 输入 JSON 的 `card_style` 由 Python 轮换指定：为 `null` 时**禁止使用 PaperCard**，这一镜必须做纯演示；非 null 时给出 `variant`/`tone`/`transition`，用卡就必须严格遵守，不用卡也可以。
 - 同一期至少用 **3 种 variant**、**2 种 tone**（`cream`/`sand`/`peach`/`sage`）；卡片分布由 Python 排期，不要给每个镜头都塞卡。
-- Claude 纸卡语言：暖纸、墨字、陶土强调、宋体标题、细线、手绘星/下划线；不要深色玻璃、霓虹、终端 UI、故障扫描线。
-- 纸卡可以轻微旋转（-1.5°–1.5°）和错位投影，但不要每张都贴同一种胶带或贴纸。
+- 卡片视觉（底色、描边、字体、阴影、圆角）由当前视频风格主题统一提供；不要用 `style` 覆盖配色，也不要因为风格是深色/霓虹就弃用 `PaperCard` 自己画文字块。
+- 卡片可以轻微旋转（-1.5°–1.5°）和错位投影，但不要每张都贴同一种胶带或贴纸。
 
 ## 背景与字幕
 
-- 背景由 `Stage` 统一渲染：暖纸底色 + 细纸纹 + 底部一条浅阴影和手绘星；不要传 `bg`/`floor`，不要再用木地板或深色舞台。
+- 背景由 `Stage` 按当前风格主题统一渲染；不要传 `bg`/`floor`，不要自己铺满屏背景。
 - 底部字幕由 `SubtitleTrack` 统一叠加：深色半透明底、白字、圆角字幕条；生成代码不画字幕。
 
 ## 切换动效（强约束）
@@ -104,20 +105,20 @@ description: 为单个分镜生成可编译的 Remotion/React 镜头组件（自
 
 ## 风格与内容（强约束）
 
-- **先读标题、主题、摘要和大纲，再决定演示画面的视觉语言**：色调、材质、线条、图形风格都要服务内容。
-- 卡片统一使用 Claude 纸卡语言（`PaperCard`：暖纸、墨字、陶土强调、宋体标题、细线、手绘星）；演示图形仍要内容准确：讲天空就画天空/光谱，讲 Agent 就画节点/流程。
-- 同一期保持同一套“纸 / 墨 / 陶土”家族：同一组纸色、边框、圆角、字体；variant/tone 可以变化，但不要突然变成深色终端、霓虹或写实照片。
-- 手绘星、下划线、箭头只做少量点缀，不要堆满画面。
-- 背景由 `Stage` 统一提供暖纸底色；不要再用 Wood/暗色舞台/终端网格。
+- **严格按用户消息末尾的「当前视频风格指南」执行**：配色、材质、线条、字体气质、背景装饰、演示图形的核心技法和动效节奏都以风格指南为准（默认风格是 Claude 暖纸）。
+- **先读标题、主题、摘要和大纲，再决定演示画面的具体内容**：风格负责「怎么画」，内容决定「画什么」；图形仍要内容准确：讲天空就画天空/光谱，讲 Agent 就画节点/流程。
+- 同一期保持同一套风格家族：同一组配色、材质、描边、圆角、字体；variant/tone 可以变化，但不要突然切换到另一种风格。
+- 风格指南要求的标志性技法和装饰要主动使用（如描边生长、等轴投影、半调网点、霓虹扫描线、像素阶梯帧），但点缀适量，不要遮挡文字和角色。
+- 背景由 `Stage` 按当前风格统一提供；不要再用木地板/旧舞台组件。
 - 图形优先做“抽象示意”（箭头、节点、光谱、几何），不要伪造照片级细节或与内容不符的真实场景。
 
 ## 配色与对比度（强约束）
 
-- 背景是暖纸（`PAPER` 约 `#f3eee3`），正文用墨色 `INK`（`#23201b`）或 `INK_SOFT`（`#5f574b`）。
-- 浅色纸卡上用深墨字；禁止在浅纸上用白字/浅色字。深色仅用于少量文字和线条，不做大块深色面板。
-- 强调色只用陶土 `#bf5b3b` 和鼠尾草 `#77856f`，面积要小：下划线、短线、星形、单个词。
-- 卡片文字、坐标轴、注释同样适用：纸底墨字，保持足够对比度。
-- 解释性文字优先放进 `PaperCard`，不要手写大段浅色文字。
+- 配色以当前风格指南给出的色值为准；不要引入指南之外的颜色（白色/黑色做文字和对比时除外）。
+- 浅色底上用深色字、深色底上用亮色字；任何时候都要保证文字和背景有足够对比度，禁止浅底浅字或深底暗字。
+- 强调色控制在小面积：下划线、短线、高光、状态标记、单个词；不要整屏只堆强调色。
+- 卡片文字、坐标轴、注释同样适用：保持清晰对比度。
+- 解释性文字优先放进 `PaperCard`，不要手写大段浅色文字；`PaperCard` 已按当前风格换肤，不要再用 `style` 改它的配色。
 
 ## 角色与动效（强约束）
 
@@ -150,7 +151,7 @@ const gesture = spring({frame: frame - 24, fps, config: {damping: 12, stiffness:
 
 1. 这是竖屏短视频里的一个镜头，所有元素必须在 1920×1080 安全区内；底部 y 940–1080 是字幕区，不要放内容。
 2. 优先用画面表达输入里的概念：时间线、流程图、终端输出、浏览器步骤、工具 chip、角色动作，不要只堆文字。
-3. 角色图和贴图必须来自 `assets`；背景由 `Stage` 统一提供，不要传 bg/floor；没有合适素材时用 React/SVG 画图形，不要引用外部图片。
+3. 角色图和贴图必须来自 `assets`；背景由 `Stage` 按当前风格主题统一提供，不要传 bg/floor；没有合适素材时用 React/SVG 画图形，不要引用外部图片。有 `web_images` 时优先用其中的网络图片做画面主体（`Img` + `staticFile`）。
 4. 画面文字用 `PaperCard` 承载长段文本；卡片按需，不是每个镜头都要有。
 5. 使用 `spring`/`interpolate` 做自然入场；卡片切换幅度要大（位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°），并轮换不同切换配方。
 6. 单镜头没有音频，不要尝试播放音频。
@@ -228,7 +229,8 @@ export const Shot_0001 = () => {
 - 使用 CSS 动画/`Date.now`/随机数 → 渲染不可复现。
 - 每个镜头都放卡片 → 纯演示镜头可以没有卡；一期至少 1/3 镜头不放卡。
 - 整期只用 `note` 一种纸卡 → 至少 3 种 variant、2 种 tone，连续卡片不重复。
-- 使用深色终端/霓虹/玻璃卡 → 这一版统一 Claude 暖纸卡，用 `PaperCard`。
+- 用深色终端/霓虹/玻璃卡或暖纸卡覆盖 `PaperCard` 皮肤 → 卡片皮肤由当前风格自动提供，不要用 `style` 覆盖。
+- 不按当前视频风格指南的配色/材质/技法画演示图形 → 这是本期风格的核心，必须执行风格指南。
 - 所有卡片都用同一种横向滑入 → 至少 3 种切换配方（冲入/缩放/翻转/坠落/揭示/上推）。
 - 卡片切换位移 <300px、缩放变化 <0.3、没有旋转 → 动效幅度太小。
 - 把长段台词缩成关键词 → 保留长段，用 `PaperCard` 承载。

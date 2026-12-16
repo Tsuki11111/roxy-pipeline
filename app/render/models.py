@@ -81,6 +81,7 @@ class ShotSpec(BaseModel):
 class RemotionShotSpec(BaseModel):
     composition_id: str
     code_hash: str
+    style_id: str = "claude-paper"
 
 
 class RemotionRenderSpec(BaseModel):

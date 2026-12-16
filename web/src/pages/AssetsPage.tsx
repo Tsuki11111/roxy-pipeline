@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Descriptions,
   Form,
   Input,
   InputNumber,
@@ -15,12 +16,18 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { PlusOutlined, ReloadOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
+import {
+  EyeOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SafetyCertificateOutlined,
+} from "@ant-design/icons";
 import { api } from "../api";
 import type { Asset, AssetGenerateResponse, Episode } from "../types";
 import { formatDate } from "../ui";
 
-const ASSET_TYPES = ["background", "prop", "icon", "cover"];
+const ASSET_TYPES = ["background", "prop", "icon", "cover", "web_image"];
+const GENERATABLE_ASSET_TYPES = ["background", "prop", "icon", "cover"];
 
 export default function AssetsPage() {
   const { message } = App.useApp();
@@ -32,7 +39,14 @@ export default function AssetsPage() {
   const [generateOpen, setGenerateOpen] = useState(false);
   const [mode, setMode] = useState<"text" | "episode">("episode");
   const [result, setResult] = useState<AssetGenerateResponse | null>(null);
+  const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [form] = Form.useForm();
+
+  const openPreview = (asset: Asset) => {
+    setPreviewFailed(false);
+    setPreviewAsset(asset);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -165,7 +179,16 @@ export default function AssetsPage() {
           rowKey="id"
           dataSource={assets}
           pagination={{ pageSize: 20 }}
+          scroll={{ x: 1100 }}
           columns={[
+            {
+              title: "预览",
+              key: "preview",
+              width: 112,
+              render: (_, row) => (
+                <AssetThumbnail asset={row} onPreview={() => openPreview(row)} />
+              ),
+            },
             {
               title: "名称",
               dataIndex: "name",
@@ -206,9 +229,12 @@ export default function AssetsPage() {
             },
             {
               title: "操作",
-              width: 240,
+              width: 300,
               render: (_, row) => (
                 <Space wrap>
+                  <Button size="small" icon={<EyeOutlined />} onClick={() => openPreview(row)}>
+                    预览
+                  </Button>
                   <Button size="small" onClick={() => check(row)}>
                     检查
                   </Button>
@@ -270,7 +296,7 @@ export default function AssetsPage() {
                 allowClear
                 placeholder="自动判断"
                 style={{ width: 150 }}
-                options={ASSET_TYPES.map((value) => ({ value }))}
+                options={GENERATABLE_ASSET_TYPES.map((value) => ({ value }))}
               />
             </Form.Item>
             <Form.Item name="count" label="数量" initialValue={1}>
@@ -288,6 +314,101 @@ export default function AssetsPage() {
           </Space>
         </Form>
         <AlertHint />
+      </Modal>
+
+      <Modal
+        title={previewAsset ? `资产预览 · ${previewAsset.name}` : "资产预览"}
+        open={!!previewAsset}
+        onCancel={() => setPreviewAsset(null)}
+        footer={
+          <Space>
+            {previewAsset && (
+              <Button
+                href={api.assetPathUrl(previewAsset.path)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                新标签打开
+              </Button>
+            )}
+            <Button onClick={() => setPreviewAsset(null)}>关闭</Button>
+          </Space>
+        }
+        width={780}
+      >
+        {previewAsset && (
+          <Space direction="vertical" size={16} style={{ width: "100%" }}>
+            <div className="asset-preview-stage">
+              {previewFailed ? (
+                <Typography.Text type="secondary">
+                  图片文件不存在或无法读取
+                </Typography.Text>
+              ) : (
+                <img
+                  src={api.assetPathUrl(previewAsset.path)}
+                  alt={previewAsset.name}
+                  onError={() => setPreviewFailed(true)}
+                />
+              )}
+            </div>
+            <Descriptions column={2} size="small" bordered>
+              <Descriptions.Item label="类型">{previewAsset.type}</Descriptions.Item>
+              <Descriptions.Item label="状态">
+                <Tag
+                  color={
+                    previewAsset.status === "APPROVED"
+                      ? "green"
+                      : previewAsset.status === "REJECTED"
+                        ? "red"
+                        : "gold"
+                  }
+                >
+                  {previewAsset.status}
+                </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="尺寸">
+                {previewAsset.width} × {previewAsset.height}
+              </Descriptions.Item>
+              <Descriptions.Item label="来源">{previewAsset.source}</Descriptions.Item>
+              <Descriptions.Item label="reuse_key" span={2}>
+                {previewAsset.reuse_key}
+              </Descriptions.Item>
+              {(previewAsset.provider || previewAsset.model) && (
+                <Descriptions.Item label="模型" span={2}>
+                  {[previewAsset.provider, previewAsset.model].filter(Boolean).join(" · ")}
+                </Descriptions.Item>
+              )}
+              {previewAsset.reference && (
+                <Descriptions.Item label="来源链接" span={2}>
+                  <a href={previewAsset.reference} target="_blank" rel="noreferrer">
+                    {previewAsset.reference}
+                  </a>
+                </Descriptions.Item>
+              )}
+              {previewAsset.meta?.license && (
+                <Descriptions.Item label="许可" span={2}>
+                  {previewAsset.meta.license}
+                </Descriptions.Item>
+              )}
+              {previewAsset.meta?.description && (
+                <Descriptions.Item label="图片说明" span={2}>
+                  {previewAsset.meta.description}
+                </Descriptions.Item>
+              )}
+              <Descriptions.Item label="文件路径" span={2}>
+                {previewAsset.path}
+              </Descriptions.Item>
+              {previewAsset.prompt && (
+                <Descriptions.Item label="Prompt" span={2}>
+                  {previewAsset.prompt}
+                </Descriptions.Item>
+              )}
+              <Descriptions.Item label="更新时间" span={2}>
+                {formatDate(previewAsset.created_at)}
+              </Descriptions.Item>
+            </Descriptions>
+          </Space>
+        )}
       </Modal>
 
       <Modal
@@ -317,6 +438,36 @@ export default function AssetsPage() {
         />
       </Modal>
     </Space>
+  );
+}
+
+function AssetThumbnail({
+  asset,
+  onPreview,
+}: {
+  asset: Asset;
+  onPreview: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <button
+      type="button"
+      className="asset-thumb"
+      onClick={onPreview}
+      title="点击预览资产"
+      aria-label={`预览 ${asset.name}`}
+    >
+      {failed ? (
+        <span className="asset-thumb-empty">无预览</span>
+      ) : (
+        <img
+          src={api.assetPathUrl(asset.path)}
+          alt={asset.name}
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </button>
   );
 }
 

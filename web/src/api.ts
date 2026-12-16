@@ -5,12 +5,14 @@ import type {
   Episode,
   EpisodeActionAccepted,
   EpisodeAudioRead,
+  EpisodeStyleState,
   QcReport,
   ScriptRead,
   ScriptOptimizeResponse,
   Series,
   Shot,
   StoryboardRead,
+  StyleList,
   ValidationResult,
 } from "./types";
 
@@ -62,6 +64,19 @@ function action(episodeId: string, name: string): Promise<EpisodeActionAccepted>
 
 export const api = {
   health: () => request<{ status: string; env: string; database: string }>("/health"),
+  listStyles: () => request<StyleList>("/api/v1/styles"),
+  getEpisodeStyle: (id: string) =>
+    request<EpisodeStyleState>(`/api/v1/episodes/${id}/style`),
+  updateEpisodeStyles: (id: string, styleIds: string[]) =>
+    request<Episode>(`/api/v1/episodes/${id}/style`, {
+      method: "PUT",
+      body: JSON.stringify({ style_ids: styleIds }),
+    }),
+  updateEpisodeGroupStyle: (id: string, groupKey: string, styleId: string) =>
+    request<Episode>(`/api/v1/episodes/${id}/style/group`, {
+      method: "PUT",
+      body: JSON.stringify({ group_key: groupKey, style_id: styleId }),
+    }),
   listSeries: () => request<Series[]>("/api/v1/series"),
   createSeries: (payload: Record<string, unknown>) =>
     request<Series>("/api/v1/series", {

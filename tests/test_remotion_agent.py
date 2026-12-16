@@ -551,6 +551,8 @@ async def test_generate_remotion_code_persists_component_and_meta(
     root = (workdir / "src" / "Root.tsx").read_text(encoding="utf-8")
     assert "Shot_0001" in root
     assert "Shot_0001Frame" in root
+    assert "StyleProvider" in root
+    assert "claude-paper" in root
     assert "SubtitleTrack" in root
     assert "这是用于 Remotion 测试的一句台词" in root
     assert "durationInFrames={50}" in root
