@@ -18,7 +18,6 @@ from app.models.core import (
     NodeRun,
     OutboxEvent,
     RemotionShot,
-    Review,
     ScriptLine,
     Series,
     Shot,
@@ -74,7 +73,6 @@ async def delete_episode(
         EpisodeStatus.VOICING,
         EpisodeStatus.ALIGNING,
         EpisodeStatus.RENDERING,
-        EpisodeStatus.QC,
     }
     if episode.status in running:
         raise HTTPException(
@@ -82,7 +80,6 @@ async def delete_episode(
         )
 
     for model in (
-        Review,
         LineAudio,
         OutboxEvent,
         NodeRun,

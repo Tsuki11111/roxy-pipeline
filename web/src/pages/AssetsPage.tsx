@@ -88,18 +88,6 @@ export default function AssetsPage() {
     }
   };
 
-  const check = async (asset: Asset) => {
-    try {
-      const verdict = await api.checkAsset(asset.id);
-      message[verdict.passed ? "success" : "warning"](
-        verdict.passed ? "图片检查通过" : `发现 ${verdict.issues.length} 个问题`,
-      );
-      await load();
-    } catch (error) {
-      message.error(String(error));
-    }
-  };
-
   const generate = async () => {
     const values = await form.validateFields();
     try {
@@ -107,7 +95,6 @@ export default function AssetsPage() {
         asset_type: values.asset_type,
         count: values.count,
         auto_approve: values.auto_approve,
-        check: values.check,
         force: values.force,
       };
       const response =
@@ -163,7 +150,7 @@ export default function AssetsPage() {
             icon={<PlusOutlined />}
             onClick={() => {
               form.resetFields();
-              form.setFieldsValue({ mode: "episode", count: 1, check: true });
+              form.setFieldsValue({ mode: "episode", count: 1 });
               setMode("episode");
               setGenerateOpen(true);
             }}
@@ -235,9 +222,6 @@ export default function AssetsPage() {
                   <Button size="small" icon={<EyeOutlined />} onClick={() => openPreview(row)}>
                     预览
                   </Button>
-                  <Button size="small" onClick={() => check(row)}>
-                    检查
-                  </Button>
                   {row.status !== "APPROVED" && (
                     <Button size="small" type="primary" onClick={() => approve(row)}>
                       批准
@@ -302,11 +286,8 @@ export default function AssetsPage() {
             <Form.Item name="count" label="数量" initialValue={1}>
               <InputNumber min={1} max={3} />
             </Form.Item>
-            <Form.Item name="check" label="图片检查" valuePropName="checked" initialValue>
-              <Checkbox>DeepSeek 检查</Checkbox>
-            </Form.Item>
             <Form.Item name="auto_approve" label="自动批准" valuePropName="checked">
-              <Checkbox>检查通过后直接批准</Checkbox>
+              <Checkbox>生成后直接批准</Checkbox>
             </Form.Item>
             <Form.Item name="force" label="强制重生成" valuePropName="checked">
               <Checkbox>忽略已有资产</Checkbox>

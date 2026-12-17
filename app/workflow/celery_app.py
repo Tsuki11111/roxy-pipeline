@@ -22,7 +22,6 @@ celery_app.conf.update(
         "app.agents.remotion.tasks",
         "app.voice.tasks",
         "app.voice.align_tasks",
-        "app.qc.tasks",
     ),
     task_default_queue="workflow",
     task_routes={
@@ -33,7 +32,6 @@ celery_app.conf.update(
         "remotion.generate": {"queue": "agent"},
         "voice.episode": {"queue": "media"},
         "align.episode": {"queue": "media"},
-        "qc.episode": {"queue": "agent"},
         "render.episode": {"queue": "render"},
         "render.shot": {"queue": "render"},
         "render.concat": {"queue": "render"},
@@ -57,7 +55,6 @@ celery_app.conf.update(
         "remotion.generate": {"soft_time_limit": 3600, "time_limit": 3900},
         "voice.episode": {"soft_time_limit": 3600, "time_limit": 3900},
         "align.episode": {"soft_time_limit": 1800, "time_limit": 2100},
-        "qc.episode": {"soft_time_limit": 1200, "time_limit": 1500},
         "render.episode": {"soft_time_limit": 3300, "time_limit": 3600},
         "render.shot": {"soft_time_limit": 600, "time_limit": 660},
         "render.concat": {"soft_time_limit": 600, "time_limit": 660},
@@ -79,7 +76,6 @@ celery_app.conf.update(
 )
 
 # Register tasks for eager mode and for processes that only import the app.
-from app.qc import tasks as _qc_tasks  # noqa: E402,F401
 from app.render import tasks as _render_tasks  # noqa: E402,F401
 from app.agents.storyboard import tasks as _storyboard_tasks  # noqa: E402,F401
 from app.agents.remotion import tasks as _remotion_tasks  # noqa: E402,F401

@@ -23,8 +23,9 @@
 
 ## 1. 当前状态一句话
 
-**M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产复用/持久化 + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M4.3 质检 + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ 真实音轨成片已跑通（2026-10-30）；按主题自动生成脚本已移除。**
+**M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产复用/持久化 + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ 真实音轨成片已跑通（2026-10-30）；质检模块已移除，成片由用户自行质检；按主题自动生成脚本已移除。**
 
+- **质检模块移除（2026-12-17，当前有效）**：按用户要求删除整个质检模块，由用户自行质检。删除 `app/qc/`（规则/抽帧/DeepSeek 多模态/service/tasks）、`app/api/routes/reviews.py`、`EpisodeStatus.QC`、`Review`/`ReviewLevel` 模型、`episode.qc_meta`、`review` 表、QC API（`actions/qc`、`actions/retry-qc`、`actions/skip-qc`、`GET /episodes/{id}/qc`、`GET /qc/evidence`、`GET /qc/report`、`POST /reviews/{id}/resolve`）、`qc.episode` Celery 路由与 `tmp/qc` 清理、前端质检 Tab/类型/文案/按钮；同时删除资产图片 AI 检查（`POST /assets/{id}/check`、`check_image_asset`、`ASSET_AGENT_AUTO_CHECK`、前端「检查」按钮与复选框）。状态机现在 `RENDERING → READY`（`READY → PUBLISHED`），渲染成功直接写 `READY`；`CANCELLED` 续跑对旧数据成片推断为 `READY`，旧 `cancelled_from="QC"` 也映射 `READY`。迁移 `h3c4d5e6f7a8_remove_qc_module.py` 已应用到本地库（`QC` 期转 `READY`，删 `review` 表与 `episode.qc_meta`）。后端 118 passed，`npm run build` 通过，服务已重启并验证 OpenAPI 无质检路由。
 - **M8 多风格视频（2026-12-16，当前有效）**：脚本确认后详情页「风格」Tab 可从 16 种风格（Claude 暖纸默认风格 + 来自 `Vincentwei1021/mg-styles-15` 的 15 种 MIT 风格）多选；每个分镜组固定一种风格（`episode.style_ids` JSON 列表 + `episode.group_styles` JSON 映射；迁移 `f1a2b3c4d5e6`；无 `continuity_group` 的镜头单独成组），未显式指定的组按选择顺序循环分配。Remotion Root 按镜头包 `<StyleProvider styleId={...}>`，`Stage`/`PaperCard` 自动换肤；16 份风格指南在 `prompts/remotion/styles/*.md`（原仓库提示词已改写成 Remotion 沙箱可用约束），`prompt_hash()` 覆盖全部指南，`shot_render_hash` 包含每镜头 style id。接口：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`style_ids`）、`PUT /api/v1/episodes/{id}/style/group`（固定分镜组）；已有 Remotion 代码时只重生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。前端 16 张预览卡在 `web/public/styles/`（MG 缩略图来自 mg-styles-15 MIT，`claude-paper.svg` 自制，许可证见目录 README）。后端测试 110 passed，`npm run build` 通过，浏览器已验证多选、分组下拉、锁定与重生成确认弹窗；本地 SQLite 已应用新表结构。
 - **渲染联网图片搜索（2026-12-16，当前有效）**：Remotion 生成每个镜头前，Python 先调用 `DeepSeekClient.chat_web_search_json`（Chat Completions + 服务端工具 `deepseek_web_search`）让 Agent 自主判断该镜头是否需要真实网络图片；需要时联网搜索并返回可直接下载的图片 URL 列表，宿主 Python 下载、校验（SSRF/大小/格式/分辨率）、规范化（长边 ≤1600px，JPG/PNG）后写入 `data/assets/web_image/`，入库为 `Asset(type=web_image, source=web_search, status=CANDIDATE, provider=deepseek_web_search, reference=来源页, meta.license/image_url)`；同时复制到 workdir `public/assets/<checksum>.<ext>` 并把 `web_images` 追加进镜头 payload 与 `assets`（`kind=web_image`）。Remotion Agent 只能用 `Img` + `staticFile("assets/...")` 使用，禁止外链；搜索/下载失败自动降级，不影响原有纯代码生成。已生成过网络图片的镜头在 workdir 写 `web_images.json` sidecar，下次运行恢复文件并可命中镜头缓存（不重复搜索）；修改说明会重新询问是否更换图片。配置：`REMOTION_WEB_SEARCH_ENABLED=true`、`REMOTION_WEB_SEARCH_MAX_IMAGES=2`、`REMOTION_WEB_SEARCH_TIMEOUT_S=180`。提示词 `prompts/remotion/web_images.md` + `generate_shot.md`/`system.md`/`SKILL.md` 已同步；真实 DeepSeek 搜索+下载已验证，测试见 `tests/test_remotion_web_images.py`。
 - **2026-11-01 运行时简化（当前有效）**：已移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署；默认 SQLite `data/db/roxy.db` + 单 Redis（Celery broker）+ 本地文件系统，FastAPI 托管 `web/dist`，TTS 为可选组件。Playwright 依赖、渲染器、模板、相关测试和 demo 也已移除，Remotion 是唯一渲染器。下文 2026-11-01 之前的历史条目里出现的 Postgres/RabbitMQ/MinIO/VM/Playwright 只作记录，不再是当前运行方式。
@@ -40,7 +41,7 @@
   - DeepSeek `deepseek-flash`：**PASS**。
   - 火山方舟 `doubao-seed-2-1-pro-260915` / `lite`：**PASS**；`turbo` 仍 `ModelNotOpen`。
   - 火山方舟 Seedream 5.0 Pro：**PASS**（关闭安全体验模式后，1024×1024 测试成功）。
-  - 视觉质检：统一用 `deepseek-flash` 多模态；图片直接读图，视频按镜头抽帧 + ffmpeg 指标；不接豆包 Vision。
+  - 视觉质检：模块已于 2026-12-17 移除，成片与图片改由用户自行检查（历史方案：统一用 `deepseek-flash` 多模态）。
   - 火山 TTS：不使用（改为本地 IndexTTS2），云 TTS 凭据不再是 M4 前置条件。
 - 角色包：正式资产选用豆包版 `character_packs/roxy/roxy_calm_standing_01.png`（1080×1920 RGBA，水印已排除，本地，gitignored）；ChatGPT 版留在 `alternates/`。Seedream 不能生成洛琪希。
 - Batch 1 已完成：R-02 疑惑、R-03 惊讶、R-04 无奈、R-05 得意、R-06 思考，共 6 张入库；首版最低 18 张，还差 12 张。
@@ -80,13 +81,13 @@
 - M4 音色已定：本地 **IndexTTS2** zero-shot 克隆，用户试听长文本后确认“效果非常好”。模型 `IndexTeam/IndexTTS-2` 在 `data/assets/voice/indextts2/`，参考音固定为 `data/assets/voice/indextts2/reference.wav`；RVC v3 / MeloTTS / Piper 已停用并清理，旧模型与工具链约 5GB 已删除。
 - M4.1 逐句配音已跑通：`line_audio` 表按 `(script_line, text_hash, voice_key)` 缓存；`voice.episode` 在 media 队列逐句合成，音频按内容寻址存 `data/audio/lines/`，自动回写镜头时长并装配 `audio.wav`（-14 LUFS），句级对齐写入 `episode.audio_meta`；默认自动进入 RENDERING，成片封装真实 AAC 音轨。实测 3 句 / 10.25 秒成片通过。
 - M4.2 对齐已跑通：默认句级（`ALIGN_LEVEL=sentence`），`voice.episode` 产出每句 start/end 并写 `audio_meta`，字幕整句显示，不加载对齐模型。字级为可选：`align.episode` 用中文 wav2vec2（`jonatasgrosman/wav2vec2-large-xlsr-53-chinese-zh-cn`）对每句做 CTC 强制对齐，字级时间写入 `audio_meta.lines[].chars` 和 `alignment.json`；模型在 `data/assets/voice/align/wav2vec2-chinese/`（1.2GB），显存不足自动回退 CPU。
-- M4.3 质检已跑通：`render.concat` 完成后默认进入 QC；规则检查流参数/时长/响度/对齐/字幕/资产，再按镜头抽首帧+中间帧送 `deepseek-flash` 多模态；结果写 `review` 表与 `episode.qc_meta`。一般视觉问题默认 warning，`QC_VISION_BLOCKING=true` 才作为 error；但 `text_occlusion`/`card_overlap`（角色遮挡卡片或图示文字）固定为 ERROR。QC Tab 显示证据帧和「去修复」，可直接跳到剪辑 Tab 对应镜头；编辑器支持角色高度/缩放/底部距离。图片资产可单独 `POST /assets/{id}/check`。
-- **CANCELLED 续跑（2026-12-16）**：取消接口会记录 `episode.cancelled_from`（迁移 `g2b3c4d5e6f7`）；`POST /episodes/{id}/actions/resume` 对 `CANCELLED` 期按记录的原阶段恢复并重新投递任务，旧数据（`cancelled_from` 为空）按已有产物推断阶段（成片→QC、音频→ALIGNING/RENDERING、分镜→VOICING、仅脚本→STORYBOARDING）；无可用阶段返回 409。前端 `CANCELLED` 状态也会显示「续跑」。已用出错视频期 `e4783310...` 实测恢复 VOICING 并重新入队配音。
+- M4.3 质检已跑通（历史，2026-12-17 已移除）：`render.concat` 完成后默认进入 QC；规则检查流参数/时长/响度/对齐/字幕/资产，再按镜头抽首帧+中间帧送 `deepseek-flash` 多模态；结果写 `review` 表与 `episode.qc_meta`。一般视觉问题默认 warning，`QC_VISION_BLOCKING=true` 才作为 error；但 `text_occlusion`/`card_overlap`（角色遮挡卡片或图示文字）固定为 ERROR。QC Tab 显示证据帧和「去修复」，可直接跳到剪辑 Tab 对应镜头；编辑器支持角色高度/缩放/底部距离。图片资产可单独 `POST /assets/{id}/check`。以上功能与相关表/接口/配置均已删除，当前渲染完成直接 `READY`，由用户自行质检。
+- **CANCELLED 续跑（2026-12-16）**：取消接口会记录 `episode.cancelled_from`（迁移 `g2b3c4d5e6f7`）；`POST /episodes/{id}/actions/resume` 对 `CANCELLED` 期按记录的原阶段恢复并重新投递任务，旧数据（`cancelled_from` 为空）按已有产物推断阶段（成片→READY、音频→ALIGNING/RENDERING、分镜→VOICING、仅脚本→STORYBOARDING）；无可用阶段返回 409。前端 `CANCELLED` 状态也会显示「续跑」。已用出错视频期 `e4783310...` 实测恢复 VOICING 并重新入队配音。
 - M5.1 已跑通：`POST /episodes/{id}/actions/revise-line` 改单句后重置到 VOICING，只重合成变化句、重对齐并重渲染；镜头片段带 hash 缓存，未变化镜头直接复用；`POST /actions/resume` 按当前状态续跑；`workflow.reconcile_nodes` 清理 stale RUNNING 节点；`POST /actions/package` / `POST /actions/publish` 生成本地发布包（视频、封面、SRT、脚本、metadata、音频）。
 - 最终视频输出：渲染完成后复制到 `output/YYYYMMDD-HHMMSS_<episode_id前8位>/episode.mp4`，同目录写 `metadata.json`；`episode.output_path` 指向该路径，`episode.output_meta` 记录本地路径与 MinIO URI。MinIO 上传由 `MINIO_UPLOAD_ENABLED` 控制，VM 可设 `MINIO_REQUIRED=true` 强制成功。
-- 自动清理（2026-11-02）：`workflow.cleanup` beat 任务默认每天清理 `tmp/remotion`（30 天）、`tmp/renders`（7 天）、`tmp/qc`（3 天）；成片只保留最新 `OUTPUT_KEEP_VERSIONS=2` 个版本；QC 完成后只保留 review 引用的证据帧。`output/` 当前版本、`data/assets`、`data/tools` 不自动删除。
+- 自动清理（2026-11-02；2026-12-17 随 QC 移除调整）：`workflow.cleanup` beat 任务默认每天清理 `tmp/remotion`（30 天）、`tmp/renders`（7 天）；`tmp/qc` 清理已随质检模块删除；成片只保留最新 `OUTPUT_KEEP_VERSIONS=2` 个版本。`output/` 当前版本、`data/assets`、`data/tools` 不自动删除。
 - M6 Remotion 代码生成 Agent 已跑通（2026-10-30）：`app/agents/remotion/` 每镜头调用一次 DeepSeek 生成自由 TSX，Python 生成 `Root.tsx`/Composition（ID 用 `Shot-0001`，组件名 `Shot_0001`）；代码在 Docker 沙箱 `tsc --noEmit` + `remotion compositions` 校验，失败带编译错误重试一次；全部镜头 READY 才 `remotion_meta.enabled=true`，`POST /actions/rerender` 自动切 Remotion，失败直接报错，不再回退 Playwright。
-- 镜头级 Agent 修改已跑通（2026-11-02）：编辑器「镜头属性」顶部新增修改说明框，QC「去修复」自动带入问题/建议/证据并选中镜头；`POST /episodes/{id}/remotion/shots/{shot_id}/revise` 将当前 TSX + 说明交给 Agent，仅重生成该镜头，校验通过后自动 rerender。实测修掉 shot 12 的 `card_overlap`，重渲染后 QC 0 error / 0 warning。
+- 镜头级 Agent 修改已跑通（2026-11-02）：编辑器「镜头属性」顶部有修改说明框（早期曾由 QC「去修复」自动带入问题/建议/证据，QC 模块已于 2026-12-17 移除）；`POST /episodes/{id}/remotion/shots/{shot_id}/revise` 将当前 TSX + 说明交给 Agent，仅重生成该镜头，校验通过后自动 rerender。
 - Remotion 沙箱镜像 `roxy-remotion:4.0.539` 由 `infra/remotion/Dockerfile` 构建；运行参数 `--network none --read-only --init --user 10001 --cpus 2 -m 3g --memory-swap 3g --pids-limit 256`，`/tmp` 与 `/app/node_modules/.cache` 是限容 tmpfs；容器带 `roxy.pipeline=remotion` label，超时会主动 `docker rm -f`。构建用 `scripts/dev/build_remotion.ps1`，构建后清理本项目悬空镜像并清理 7 天前的 Build Cache（支持时再限制到 2GB）。
 - **新期自动 codegen（2026-10-31 补）**：配音/对齐完成后 `start_auto_render` 先排队 `remotion.generate`（`REMOTION_AUTO_CODEGEN=true`），codegen 成功后自动 `start_render`；失败/部分 READY 时标记失败，不回退 Playwright。这样新导入的期不需要手动点「生成 Remotion 代码」。
 - Remotion 实测：11 镜头整期真实 DeepSeek 生成 + Docker 渲染 + ffmpeg `-c copy` 拼接 + QC 全通过（最终 `health=OK`，0 warning）。首版因生成代码“浅底浅字”被 QC 报 4 条对比度 warning；补 Skill 配色约束并重生成后消失。最终改为 Claude 暖纸 `PaperCard` + 纯演示镜头混排。生成代码在 `tmp/remotion/<episode_id>/`，不进仓库。
@@ -97,7 +98,7 @@
 - DeepSeek 输出上限：Remotion 单镜头代码用 `max_tokens=16384`（6000/8192 都会截断长镜头）；provider 会检测 `finish_reason=length` 并按失败重试，不再把截断 JSON 当成功。
 - 当前阶段仍以角色立绘为主；背景/舞台/演示物件可按需通过 Asset Agent 生成，不再固定暂停。
 - AI 主题扩展：需求新增 R-17～R-28（讲解指向/白板/敲键盘/调试翻车/灵光一现/怀疑审视等），核心 6 个提示词在 `character_packs/roxy/ai_pose_prompts.md`（本地）。背景已出纸纹 + 木地板；道具在生成中。
-- 代码：`app/agents`、`app/voice`、`app/qc`、`app/render`、`app/workflow`、`web/` 均已落地；SSE 与登录权限未接。
+- 代码：`app/agents`、`app/voice`、`app/render`、`app/workflow`、`web/` 均已落地（`app/qc` 已于 2026-12-17 移除）；SSE 与登录权限未接。
 
 ---
 
@@ -147,10 +148,9 @@ roxy_pipline/
 │  │  ├─ main.py                     # FastAPI + web/dist 托管
 │  │  └─ routes/
 │  │     ├─ episodes/                # crud/script/storyboard/media/render/lifecycle
-│  │     └─ assets/shots/series/script_lines/reviews/health.py
+│  │     └─ assets/shots/series/script_lines/health.py
 │  ├─ agents/                        # script / storyboard / asset / remotion
 │  ├─ voice/                         # TTS、对齐、音轨
-│  ├─ qc/                            # 规则 + DeepSeek 多模态
 │  ├─ render/                        # Remotion 渲染、编码、时间线
 │  ├─ assets/                        # 资产领域 + reuse_key
 │  ├─ storage/                       # paths/assets/output 本地文件
@@ -190,7 +190,7 @@ M1 计划新增的目录见架构方案附录 A：`app/`（api/workflow/agents/d
 | 文章导入/润色 | `DEEPSEEK_MODEL=deepseek-flash` + `prompts/script/` | ✅ 真实调用已验证 |
 | 文本备选/A-B | `ARK_MODEL_STRONG=doubao-seed-2-1-pro-260915` | ✅ 可用 |
 | 图像素材 | `ARK_IMAGE_MODEL=doubao-seedream-5-0-pro-260628` | ✅ 可用（原创角色/背景；洛琪希会被版权过滤） |
-| 视觉质检 | `DEEPSEEK_MODEL=deepseek-flash` 多模态 | ✅ 图片直传/视频抽帧 |
+| 视觉检查 | —（质检模块已移除） | 成片与图片由用户自行检查 |
 | TTS | `TTS_PROVIDER=indextts2` + `data/assets/voice/indextts2/` | ✅ 本地可用（IndexTTS2 zero-shot） |
 
 - DeepSeek Base URL：`https://api.deepseek.com`
@@ -236,7 +236,7 @@ M1 计划新增的目录见架构方案附录 A：`app/`（api/workflow/agents/d
 - Windows 一键启动（本地极简模式）：双击仓库根目录 `start-dev.bat`（内部 `scripts/dev/start_all.ps1`），只启动 Docker、单个 Redis 容器、API、两个 worker 和 beat；前端由 FastAPI 托管 `web/dist`，默认 SQLite + 本地文件系统，不启动 Postgres/RabbitMQ/MinIO。`-Dev` 参数会额外启动 Vite。
 - 停止服务：双击 `stop-dev.bat` 或运行 `scripts/dev/stop_all.ps1`，按 `data/run/*.pid` 关闭整棵进程树，并 `docker compose -f compose.local.yml down` 停止 Redis（数据卷保留）；启动脚本每次会先清理上次残留的空窗口，避免服务窗口越积越多。只想保留 Redis 时加 `-KeepRedis`。
 - Celery broker 固定为 Redis：`CELERY_BROKER_URL=redis://localhost:6380/0`，不再回退 RabbitMQ。
-- 队列：`workflow`（状态推进/outbox 补投）、`agent`（`storyboard.generate` / `qc.episode`）、`media`（`voice.episode` / `align.episode`）、`render`（`render.episode` / `render.shot` / `render.concat`）。
+- 队列：`workflow`（状态推进/outbox 补投）、`agent`（`storyboard.generate`）、`media`（`voice.episode` / `align.episode`）、`render`（`render.episode` / `render.shot` / `render.concat`）。
 - 触发真实队列渲染：通过前端视频期详情页或对应 API 动作发起；旧的队列 demo 脚本已删除。
 - beat 每 5 秒执行 `workflow.dispatch_outbox`，把 PENDING 事件投到 Redis；失败按指数退避，5 次后置 FAILED。
 - `CELERY_TASK_ALWAYS_EAGER=true` 只用于任务级测试；在 async dispatcher 里同步执行 task 会和事件循环冲突。
@@ -251,7 +251,7 @@ M1 计划新增的目录见架构方案附录 A：`app/`（api/workflow/agents/d
 - 查看脚本：`GET /api/v1/episodes/{id}/script`；编辑单句：`PATCH /api/v1/script-lines/{line_id}`；重新校验：`POST /api/v1/episodes/{id}/script/validate`。
 - `POST /api/v1/episodes/{id}/actions/confirm-script` 通过后进 STORYBOARDING。
 - Prompt 在 `prompts/script/article.md` 与 `prompts/script/optimize.md`。
-- 取消：`POST /api/v1/episodes/{id}/actions/cancel` 把状态转 CANCELLED；media/render/QC 任务在检查点抛 `TaskCancelled` 停止重试。
+- 取消：`POST /api/v1/episodes/{id}/actions/cancel` 把状态转 CANCELLED；media/render 任务在检查点抛 `TaskCancelled` 停止重试。
 - 删除：`DELETE /api/v1/episodes/{id}`，运行中状态返回 409，只清 DB 关联行，不动 `output/` 与 MinIO 成片。
 
 ### 4.2.4 分镜 Agent（M3）
@@ -308,7 +308,7 @@ M1 计划新增的目录见架构方案附录 A：`app/`（api/workflow/agents/d
 - 布局约束：Remotion 不做关键词标签；画面文字用 `PaperCard`（variant：note/quote/index/letter/sticky/specimen；tone：cream/sand/peach/sage；transition：slide/zoom/flip/drop/reveal/push），皮肤由当前镜头的 `StyleProvider` 自动决定。Python 按镜头序号排期：约 1/3 镜头 `card_style=null` 做纯演示，其余给卡并指定样式/动效；切换位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°。
 - 镜头分组：`shot_line` 关联 1–4 句连续台词，单镜 3–20 秒；详细讲解保持一个镜头，用 `<Sequence>` 演分子动画；章节台词 ≥4 句时至少一个多句镜头。
 - 视觉连续性：`continuity_group` + `scene`（setting/entities）同组共享；Remotion 同组按 seq 串行生成，后一镜 payload 带 `previous.code`，实体节点必须带 `data-entity="<id>"`，缺失重试一次后失败。
-- 镜头级 Agent 修改：编辑器「镜头属性」顶部有「让 Agent 修改这个镜头」输入框；QC Tab 的「去修复」会把问题、建议和证据帧带进修改说明并选中对应镜头。提交 `POST /episodes/{id}/remotion/shots/{shot_id}/revise`（`instruction`）后，后端把当前 TSX + 修改说明交给 Remotion Agent 只重生成该镜头，校验通过后自动重渲染；其他镜头复用缓存。
+- 镜头级 Agent 修改：编辑器「镜头属性」顶部有「让 Agent 修改这个镜头」输入框。提交 `POST /episodes/{id}/remotion/shots/{shot_id}/revise`（`instruction`）后，后端把当前 TSX + 修改说明交给 Remotion Agent 只重生成该镜头，校验通过后自动重渲染；其他镜头复用缓存。
 - 视频风格：`episode.style_ids` 是逗号语义的 JSON 字符串列表（多选，空列表回退 Claude 暖纸），`episode.group_styles` 是分镜组固定风格映射；分组 key 用 `continuity_group`，无分组的镜头 key 为 `shot:<shot_id>`。`PUT /style` 改风格列表、`PUT /style/group` 改单组；只把受影响分镜组的 `shot_ids` 传给 `start_remotion_codegen(auto_render=True)`，其余镜头靠 `input_hash` 缓存复用。风格指南在 `prompts/remotion/styles/`，修改任意指南会使 `prompt_hash` 变化并失效全部镜头。
 - 渲染联网图片：`app/agents/remotion/web_images.py` + `prompts/remotion/web_images.md`。每个镜头首次生成（或带修改说明重生成）时调用 DeepSeek `deepseek_web_search` 服务端工具；只接受直接图片 URL，宿主下载并规范化（长边 ≤1600px）后保存 `data/assets/web_image/<checksum16>.<ext>`，同时写入 workdir `public/assets/` 与 `web_images.json` sidecar；资产行 `type=web_image`、`source=web_search`、`status=CANDIDATE`，`reference` 存来源页面，`meta` 存 `image_url/source_url/site/license/description`。payload 增加 `web_images`（字段 `static_file/title/description/site/license/source_url`）并把图片追加进 `assets`（`kind=web_image`）；生成代码只能用 `Img` + `staticFile` 引用，禁止外链。搜索/下载失败只记 warning 并继续生成。缓存：`input_hash` 已包含注入后的 `web_images`/`assets`，命中缓存时从 sidecar 恢复图片文件，不重复联网搜索。开关 `REMOTION_WEB_SEARCH_ENABLED` / `REMOTION_WEB_SEARCH_MAX_IMAGES` / `REMOTION_WEB_SEARCH_TIMEOUT_S`。
 - 角色层级：`Stage` 使用 `isolation:isolate` 建立层叠上下文，`Character` 固定 `zIndex:-1`，所有 SVG/PaperCard/文字在其上方；渲染前会把 `infra/remotion/template/src/components` 同步到现有 workdir，`renderer_version=m6.5-black-subtitle` 使旧片段缓存失效。
@@ -350,7 +350,7 @@ Seedream 首版约 12–17 张：背景 3–4、演示物件 6–8、图标表 1
 - `InvalidEndpointOrModel.NotFound` = 模型/接入点不存在，或当前账号无权限；换模型或找商务。
 - Seedream 的 `SetLimitExceeded`（HTTP 429）= 账号处于“安全体验模式”且达到用量上限；在开通管理页调整/关闭安全体验模式。
 - 换 Key 前先看错误码：`ModelNotOpen` 不是 Key 错误，别反复重置 Key。
-- 当前账号无可用豆包视觉模型；视觉质检不要卡在它上面。
+- 当前账号无可用豆包视觉模型；质检模块已移除，不再需要视觉质检模型。
 
 ### 5.3 模型路由
 

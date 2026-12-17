@@ -25,6 +25,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMTruncatedError(LLMError):
+    """模型输出触达 max_tokens 被截断；调用方应带着精简提示再试。"""
+
+
 class LLMClient(Protocol):
     async def chat_json(
         self,
@@ -169,8 +173,20 @@ class DeepSeekClient:
             try:
                 choice = data["choices"][0]
                 content = choice["message"]["content"]
-                if choice.get("finish_reason") == "length":
-                    raise ValueError("response truncated by max_tokens")
+            except Exception as exc:
+                last_error = exc
+                logger.warning(
+                    "LLM returned invalid response (attempt %d): %s",
+                    attempt + 1,
+                    str(data)[:500],
+                )
+                if attempt == 2:
+                    break
+                await asyncio.sleep(1)
+                continue
+            if choice.get("finish_reason") == "length":
+                raise LLMTruncatedError("response truncated by max_tokens")
+            try:
                 result = extract_json(content)
             except Exception as exc:
                 last_error = exc

@@ -7,12 +7,14 @@ from sqlalchemy import select
 
 from app.agents.remotion.service import (
     RemotionPolicyError,
+    _check_continuity,
     _check_layering,
     _check_layout,
     _generate_one,
     generate_remotion_code,
     start_remotion_codegen,
 )
+from app.providers.llm import LLMTruncatedError
 from app.render.service import RenderRequestError, start_auto_render
 from app.core.config import get_settings
 from app.models.core import (
@@ -63,6 +65,40 @@ class CapturingRemotionLLM(FakeRemotionLLM):
 
     async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
         self.user = user
+        return await super().chat_json(
+            system, user, temperature=temperature, max_tokens=max_tokens
+        )
+
+
+class TruncateOnceRemotionLLM(FakeRemotionLLM):
+    def __init__(self) -> None:
+        self.users: list[str] = []
+
+    async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
+        self.users.append(user)
+        if len(self.users) == 1:
+            raise LLMTruncatedError("response truncated by max_tokens")
+        return await super().chat_json(
+            system, user, temperature=temperature, max_tokens=max_tokens
+        )
+
+
+class LayoutRetryRemotionLLM(FakeRemotionLLM):
+    def __init__(self) -> None:
+        self.users: list[str] = []
+
+    async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
+        self.users.append(user)
+        if len(self.users) == 1:
+            return {
+                "schema_version": "1",
+                "component_name": "Shot_0001",
+                "code": CODE.replace(
+                    "</AbsoluteFill>",
+                    "      <Diagram x={0} top={100} />\n    </AbsoluteFill>",
+                ),
+                "summary": "bad layout",
+            }
         return await super().chat_json(
             system, user, temperature=temperature, max_tokens=max_tokens
         )
@@ -167,6 +203,34 @@ def test_check_layout_forbids_character_card_overlap():
     with pytest.raises(RemotionPolicyError):
         _check_layout('<PaperCard left={800} width={600} />', center)
     _check_layout('<PaperCard left={200} width={300} />', center)
+
+    svg_scene = (
+        '<svg style={{position: "absolute", left: 920}}>'
+        '<g transform="translate(920, 100)">'
+        '<IsoBox x={0} y={0} w={8} d={8} h={0.7} />'
+        "</g></svg>"
+    )
+    _check_layout(svg_scene, left)
+
+
+def test_check_continuity_accepts_dynamic_entity_marker():
+    payload = {
+        "continuity": {
+            "scene": {
+                "entities": [
+                    {"id": "short", "name": "短期记忆"},
+                    {"id": "long", "name": "长期记忆"},
+                ]
+            }
+        }
+    }
+    code = (
+        'const Drawer = ({entity}) => <g data-entity={entity} />;\n'
+        '<Drawer entity="short" />\n<Drawer entity="long" />'
+    )
+    assert _check_continuity(code, payload) is None
+    missing = _check_continuity('<g data-entity="short" />', payload)
+    assert missing and "long" in missing
 
 
 def test_generate_one_rejects_caption():
@@ -556,6 +620,59 @@ async def test_generate_remotion_code_persists_component_and_meta(
     assert "SubtitleTrack" in root
     assert "这是用于 Remotion 测试的一句台词" in root
     assert "durationInFrames={50}" in root
+
+
+async def test_generate_retries_truncated_with_compact_feedback(
+    episode, session, monkeypatch
+):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"])
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_codegen_concurrency", 1)
+    llm = TruncateOnceRemotionLLM()
+    monkeypatch.setattr("app.agents.remotion.service.build_llm", lambda: llm)
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.validate_workdir", lambda workdir: ""
+    )
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.image_digest", lambda: "sha256:test"
+    )
+
+    _, node = await start_remotion_codegen(session, ep["id"])
+    await session.commit()
+    result = await generate_remotion_code(session, ep["id"], node.id)
+    await session.commit()
+
+    assert result["meta"]["enabled"] is True
+    assert len(llm.users) == 2
+    assert "max_tokens" in llm.users[1]
+    assert "7000" in llm.users[1]
+
+
+async def test_generate_retries_layout_policy_with_safe_area_feedback(
+    episode, session, monkeypatch
+):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"])
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_codegen_concurrency", 1)
+    llm = LayoutRetryRemotionLLM()
+    monkeypatch.setattr("app.agents.remotion.service.build_llm", lambda: llm)
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.validate_workdir", lambda workdir: ""
+    )
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.image_digest", lambda: "sha256:test"
+    )
+
+    _, node = await start_remotion_codegen(session, ep["id"])
+    await session.commit()
+    result = await generate_remotion_code(session, ep["id"], node.id)
+    await session.commit()
+
+    assert result["meta"]["enabled"] is True
+    assert len(llm.users) == 2
+    assert "x ≥ 840" in llm.users[1]
 
 
 async def test_rerender_allowed_in_rendering_without_active_render(

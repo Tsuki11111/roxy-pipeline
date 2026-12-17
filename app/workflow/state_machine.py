@@ -30,17 +30,7 @@ TRANSITIONS: dict[EpisodeStatus, frozenset[EpisodeStatus]] = {
     ),
     EpisodeStatus.RENDERING: frozenset(
         {
-            EpisodeStatus.QC,
             EpisodeStatus.READY,
-            EpisodeStatus.CANCELLED,
-        }
-    ),
-    EpisodeStatus.QC: frozenset(
-        {
-            EpisodeStatus.READY,
-            EpisodeStatus.SCRIPT_REVIEW,
-            EpisodeStatus.VOICING,
-            EpisodeStatus.RENDERING,
             EpisodeStatus.CANCELLED,
         }
     ),
@@ -64,7 +54,7 @@ RESUMABLE_CANCELLED_TARGETS = frozenset(
         EpisodeStatus.VOICING,
         EpisodeStatus.ALIGNING,
         EpisodeStatus.RENDERING,
-        EpisodeStatus.QC,
+        EpisodeStatus.READY,
     }
 )
 

@@ -23,7 +23,6 @@ ACTIVE_STATUSES = {
     EpisodeStatus.VOICING,
     EpisodeStatus.ALIGNING,
     EpisodeStatus.RENDERING,
-    EpisodeStatus.QC,
 }
 
 
@@ -43,7 +42,6 @@ async def cleanup_temp_dirs(
     roots = (
         ("remotion", _resolve(settings.remotion_work_root), settings.tmp_remotion_retention_days),
         ("renders", _resolve(settings.render_dir), settings.tmp_renders_retention_days),
-        ("qc", PROJECT_ROOT / "tmp" / "qc", settings.tmp_qc_retention_days),
     )
     episodes = {
         row.id: row

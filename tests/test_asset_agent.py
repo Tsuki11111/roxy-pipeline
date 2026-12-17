@@ -74,7 +74,6 @@ async def test_asset_agent_reuses_approved_asset(
     result = await generate_assets_from_text(
         session,
         "解释光通过三棱镜后的色散",
-        check=False,
         llm=FakeLLM("prop:prism"),
         image_provider=provider,
     )
@@ -91,7 +90,6 @@ async def test_asset_agent_generates_candidate(
     result = await generate_assets_from_text(
         session,
         "解释光通过三棱镜后的色散",
-        check=False,
         llm=FakeLLM("prop:prism-new"),
         image_provider=provider,
     )
@@ -134,7 +132,6 @@ async def test_asset_agent_uses_episode_script(
     result = await generate_assets_for_episode(
         session,
         ep["id"],
-        check=False,
         llm=llm,
         image_provider=FakeImageProvider(),
     )
@@ -160,7 +157,6 @@ async def test_asset_agent_api(client, session, tmp_path, monkeypatch):
             "text": "解释光的色散",
             "asset_type": "prop",
             "count": 1,
-            "check": False,
         },
     )
     assert response.status_code == 200, response.text

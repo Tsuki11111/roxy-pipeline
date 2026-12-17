@@ -12,12 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.asset.models import AssetKind, AssetPlan
 from app.agents.asset.prompts import build_user_prompt, load_system_prompt
-from app.assets.store import asset_path, ingest_asset
+from app.assets.store import ingest_asset
 from app.core.config import get_settings
 from app.models.core import Asset, AssetStatus, AssetType, Episode, ScriptLine
 from app.providers.imagegen import ImageProvider, build_image_provider
 from app.providers.llm import LLMClient, build_llm
-from app.qc.vision import check_image_asset
 
 ALLOWED_TYPES = {"background", "prop", "icon", "cover"}
 DEFAULT_SIZES = {
@@ -152,13 +151,11 @@ async def generate_assets_from_text(
     asset_type: AssetKind | None = None,
     count: int = 1,
     auto_approve: bool = False,
-    check: bool | None = None,
     force: bool = False,
     llm: LLMClient | None = None,
     image_provider: ImageProvider | None = None,
 ) -> dict:
     settings = get_settings()
-    check = settings.asset_agent_auto_check if check is None else check
     llm = llm or build_llm()
     provider = image_provider or build_image_provider()
     plans = await plan_assets(
@@ -216,32 +213,7 @@ async def generate_assets_from_text(
         )
         await session.flush()
 
-        if check:
-            try:
-                verdict = await check_image_asset(
-                    asset_path(asset),
-                    llm,
-                    context=f"资产生成 Agent：{plan.reason or text}",
-                    timeout_s=settings.qc_vision_timeout_s,
-                )
-                meta["qc"] = {
-                    "passed": verdict["pass"],
-                    "issues": verdict["issues"],
-                    "model": settings.deepseek_model,
-                    "checked_at": datetime.now(timezone.utc).isoformat(),
-                }
-                asset.meta = meta
-                if auto_approve and verdict["pass"]:
-                    asset.status = AssetStatus.APPROVED
-            except Exception as exc:
-                meta["qc"] = {
-                    "passed": False,
-                    "issues": [],
-                    "error": str(exc)[:500],
-                    "checked_at": datetime.now(timezone.utc).isoformat(),
-                }
-                asset.meta = meta
-        elif auto_approve:
+        if auto_approve:
             asset.status = AssetStatus.APPROVED
 
         await session.commit()
@@ -257,7 +229,6 @@ async def generate_assets_for_episode(
     asset_type: AssetKind | None = None,
     count: int = 1,
     auto_approve: bool = False,
-    check: bool | None = None,
     force: bool = False,
     llm: LLMClient | None = None,
     image_provider: ImageProvider | None = None,
@@ -289,7 +260,6 @@ async def generate_assets_for_episode(
         asset_type=asset_type,
         count=count,
         auto_approve=auto_approve,
-        check=check,
         force=force,
         llm=llm,
         image_provider=image_provider,

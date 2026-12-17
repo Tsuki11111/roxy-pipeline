@@ -50,7 +50,6 @@ class Settings(BaseSettings):
     image_size: str = "1080x1920"
     image_candidates: int = 4
     asset_agent_tmp_dir: str = "./tmp/asset_agent"
-    asset_agent_auto_check: bool = True
     asset_agent_max_count: int = 3
 
     script_article_max_chars: int = 30000
@@ -92,24 +91,12 @@ class Settings(BaseSettings):
     align_stop_tts: bool = True
     align_timeout_s: float = 1800.0
 
-    # M4.3 QC: deterministic rules first, then DeepSeek multimodal on frames.
-    qc_auto_run: bool = True
-    qc_frame_scale: int = 1280
-    qc_frames_per_shot: int = 2
-    qc_max_frames: int = 60
-    qc_vision_batch: int = 4
-    qc_vision_timeout_s: float = 180.0
-    qc_vision_max_tokens: int = 2000
-    # Vision findings are advisory by default; deterministic rule errors block.
-    qc_vision_blocking: bool = False
-
     # M5 ops: mark RUNNING nodes without heartbeat as failed so they can resume.
     reconciler_stale_s: int = 1800
     reconciler_interval_s: int = 60
     cleanup_interval_s: int = 86400
     tmp_renders_retention_days: int = 7
     tmp_remotion_retention_days: int = 30
-    tmp_qc_retention_days: int = 3
     package_dir: str = "./tmp/packages"
 
     celery_task_always_eager: bool = False

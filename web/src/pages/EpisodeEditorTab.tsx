@@ -6,7 +6,6 @@ import {
   Card,
   Empty,
   Form,
-  Image,
   Input,
   InputNumber,
   Modal,
@@ -29,7 +28,6 @@ import { api } from "../api";
 import type {
   Asset,
   Episode,
-  QcFocusIssue,
   RemotionEpisode,
   ScriptRead,
   Shot,
@@ -80,15 +78,12 @@ const OVERLAY_SIZES = [
   { value: "1080x1920", label: "竖图 1080×1920" },
   { value: "1920x1080", label: "横图 1920×1080" },
 ];
-const EDITABLE_STATUSES = ["READY", "PUBLISHED", "QC"];
+const EDITABLE_STATUSES = ["READY", "PUBLISHED"];
 
 interface Props {
   episode: Episode;
   refreshKey: number;
   onChanged: () => void;
-  focusShotSeq?: number | null;
-  focusIssue?: QcFocusIssue | null;
-  onIssueHandled?: () => void;
   styleName?: string;
 }
 
@@ -96,15 +91,11 @@ export default function EpisodeEditorTab({
   episode,
   refreshKey,
   onChanged,
-  focusShotSeq,
-  focusIssue,
-  onIssueHandled,
   styleName,
 }: Props) {
   const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const videoRef = useRef<HTMLVideoElement>(null);
-  const agentCardRef = useRef<HTMLDivElement>(null);
   const [storyboard, setStoryboard] = useState<StoryboardRead | null>(null);
   const [script, setScript] = useState<ScriptRead | null>(null);
   const [characterAssets, setCharacterAssets] = useState<Asset[]>([]);
@@ -140,41 +131,10 @@ export default function EpisodeEditorTab({
     (episode.status === "RENDERING" && !episode.current_node);
   const shots = storyboard?.shots ?? [];
   const selected = shots.find((shot) => shot.id === selectedId) ?? null;
-  const issueForSelected =
-    focusIssue && selected && focusIssue.seq === selected.seq ? focusIssue : null;
   const selectedRemotion = remotion?.shots.find(
     (shot) => shot.shot_id === selected?.id,
   );
 
-  useEffect(() => {
-    if (!focusShotSeq) return;
-    const target = shots.find((shot) => shot.seq === focusShotSeq);
-    if (target) setSelectedId(target.id);
-  }, [focusShotSeq, storyboard]);
-
-  useEffect(() => {
-    if (!focusIssue || !selected || selected.seq !== focusIssue.seq) return;
-    const lines = [
-      `修复镜头 #${focusIssue.seq} 的质检问题：${focusIssue.message}`,
-      focusIssue.suggestion ? `建议：${focusIssue.suggestion}` : "",
-      "只修改这个镜头，保留整体构图、角色和未涉及的元素，输出完整 TSX。",
-    ];
-    setAgentInstruction(lines.filter(Boolean).join("\n"));
-  }, [focusIssue?.reviewId, selected?.id]);
-
-  useEffect(() => {
-    if (!focusIssue || !selected || selected.seq !== focusIssue.seq) return;
-    const timer = window.setTimeout(() => {
-      agentCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [focusIssue, selected?.id]);
-
-  useEffect(() => {
-    if (!selected) return;
-    if (focusIssue && selected.seq === focusIssue.seq) return;
-    setAgentInstruction("");
-  }, [selected?.id, focusIssue?.reviewId]);
   const lineByShot = useMemo(() => {
     const map = new Map<string, string>();
     (script?.lines ?? []).forEach((line) => map.set(line.id, line.text));
@@ -279,7 +239,7 @@ export default function EpisodeEditorTab({
 
   useEffect(() => {
     if (!waiting) return;
-    if (episode.status === "RENDERING" || episode.status === "QC") {
+    if (episode.status === "RENDERING") {
       setSawRendering(true);
     }
     if (sawRendering && ["READY", "PUBLISHED"].includes(episode.status)) {
@@ -532,7 +492,6 @@ export default function EpisodeEditorTab({
       await api.reviseRemotion(episode.id, selected.id, instruction);
       message.success("已提交给 Remotion Agent，完成后会自动重渲染");
       setAgentInstruction("");
-      onIssueHandled?.();
       setRemotion(await api.getRemotion(episode.id));
       onChanged();
     } catch (error) {
@@ -760,97 +719,64 @@ export default function EpisodeEditorTab({
       >
         {selected ? (
           <>
-            <div ref={agentCardRef}>
-              <Card
-                size="small"
-                title={
-                  <Space>
-                    <RobotOutlined />
-                    让 Agent 修改这个镜头
-                  </Space>
-                }
-                extra={
-                  selectedRemotion?.status === "READY" ? (
-                    <Tag color="green">代码已就绪</Tag>
-                  ) : (
-                    <Tag color="gold">尚未生成代码</Tag>
-                  )
-                }
-                style={{ marginBottom: 16 }}
-              >
-                <Space direction="vertical" size={12} style={{ width: "100%" }}>
-                  {issueForSelected ? (
-                    <Alert
-                      type="error"
-                      showIcon
-                      message={`质检问题：${issueForSelected.checkItem}`}
-                      description={
-                        <Space direction="vertical" size={6}>
-                          <Typography.Text>
-                            {issueForSelected.message}
-                          </Typography.Text>
-                          {issueForSelected.suggestion ? (
-                            <Typography.Text type="secondary">
-                              建议：{issueForSelected.suggestion}
-                            </Typography.Text>
-                          ) : null}
-                          {issueForSelected.evidencePath ? (
-                            <Image
-                              width={220}
-                              src={`/api/v1/episodes/${episode.id}/qc/evidence?path=${encodeURIComponent(
-                                issueForSelected.evidencePath,
-                              )}`}
-                            />
-                          ) : null}
-                        </Space>
-                      }
-                    />
-                  ) : (
-                    <Typography.Text type="secondary">
-                      直接描述画面要怎么改，Agent 会在当前镜头 TSX 上修改；提交后自动重渲染这一镜。
-                    </Typography.Text>
-                  )}
-                  <Input.TextArea
-                    rows={4}
-                    maxLength={4000}
-                    showCount
-                    value={agentInstruction}
-                    onChange={(event) => setAgentInstruction(event.target.value)}
-                    placeholder="例如：右上角的星形装饰挡住了“抓包分析”，请把它移到卡片外，其他布局不变。"
-                    disabled={!canEdit || waiting || agentBusy}
-                  />
-                  <Space wrap>
-                    <Button
-                      type="primary"
-                      icon={<RobotOutlined />}
-                      onClick={reviseWithAgent}
-                      loading={agentBusy}
-                      disabled={
-                        !canEdit ||
-                        waiting ||
-                        remotion?.meta?.status === "generating" ||
-                        selectedRemotion?.status !== "READY" ||
-                        !agentInstruction.trim()
-                      }
-                    >
-                      提交修改并重渲染
-                    </Button>
-                    <Button
-                      onClick={() => {
-                        setAgentInstruction("");
-                        onIssueHandled?.();
-                      }}
-                      disabled={agentBusy}
-                    >
-                      清空
-                    </Button>
-                    <Typography.Text type="secondary">
-                      只重建当前镜头代码，其他镜头继续复用缓存。
-                    </Typography.Text>
-                  </Space>
+            <Card
+              size="small"
+              title={
+                <Space>
+                  <RobotOutlined />
+                  让 Agent 修改这个镜头
                 </Space>
-              </Card>
-            </div>
+              }
+              extra={
+                selectedRemotion?.status === "READY" ? (
+                  <Tag color="green">代码已就绪</Tag>
+                ) : (
+                  <Tag color="gold">尚未生成代码</Tag>
+                )
+              }
+              style={{ marginBottom: 16 }}
+            >
+              <Space direction="vertical" size={12} style={{ width: "100%" }}>
+                <Typography.Text type="secondary">
+                  直接描述画面要怎么改，Agent 会在当前镜头 TSX 上修改；提交后自动重渲染这一镜。
+                </Typography.Text>
+                <Input.TextArea
+                  rows={4}
+                  maxLength={4000}
+                  showCount
+                  value={agentInstruction}
+                  onChange={(event) => setAgentInstruction(event.target.value)}
+                  placeholder="例如：右上角的星形装饰挡住了“抓包分析”，请把它移到卡片外，其他布局不变。"
+                  disabled={!canEdit || waiting || agentBusy}
+                />
+                <Space wrap>
+                  <Button
+                    type="primary"
+                    icon={<RobotOutlined />}
+                    onClick={reviseWithAgent}
+                    loading={agentBusy}
+                    disabled={
+                      !canEdit ||
+                      waiting ||
+                      remotion?.meta?.status === "generating" ||
+                      selectedRemotion?.status !== "READY" ||
+                      !agentInstruction.trim()
+                    }
+                  >
+                    提交修改并重渲染
+                  </Button>
+                  <Button
+                    onClick={() => setAgentInstruction("")}
+                    disabled={agentBusy}
+                  >
+                    清空
+                  </Button>
+                  <Typography.Text type="secondary">
+                    只重建当前镜头代码，其他镜头继续复用缓存。
+                  </Typography.Text>
+                </Space>
+              </Space>
+            </Card>
             <Form
               form={form}
               layout="vertical"

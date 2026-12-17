@@ -6,7 +6,6 @@ import type {
   EpisodeActionAccepted,
   EpisodeAudioRead,
   EpisodeStyleState,
-  QcReport,
   ScriptRead,
   ScriptOptimizeResponse,
   Series,
@@ -139,7 +138,6 @@ export const api = {
     request<StoryboardRead>(`/api/v1/episodes/${id}/storyboard`),
   getAudio: (id: string) =>
     request<EpisodeAudioRead>(`/api/v1/episodes/${id}/audio`),
-  getQc: (id: string) => request<QcReport>(`/api/v1/episodes/${id}/qc`),
   getPackage: async (id: string) => {
     try {
       return await request<Record<string, any>>(
@@ -187,10 +185,6 @@ export const api = {
     ),
   videoUrl: (id: string, version = 0) =>
     `${BASE}/api/v1/episodes/${id}/video?v=${version}`,
-  resolveReview: (reviewId: string, resolvedBy = "operator") =>
-    request(`/api/v1/reviews/${reviewId}/resolve?resolved_by=${resolvedBy}`, {
-      method: "POST",
-    }),
   listAssets: (params?: {
     type?: string;
     status?: string;
@@ -208,11 +202,6 @@ export const api = {
     request<Asset>(`/api/v1/assets/${id}/approve`, { method: "POST" }),
   rejectAsset: (id: string) =>
     request<Asset>(`/api/v1/assets/${id}/reject`, { method: "POST" }),
-  checkAsset: (id: string) =>
-    request<{ asset_id: string; passed: boolean; issues: unknown[]; meta: Record<string, any> }>(
-      `/api/v1/assets/${id}/check`,
-      { method: "POST" },
-    ),
   generateAssetsFromText: (payload: Record<string, unknown>) =>
     request<AssetGenerateResponse>("/api/v1/assets/generate", {
       method: "POST",

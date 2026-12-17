@@ -40,7 +40,6 @@ STYLE_LOCKED_STATUSES = {
 CODEGEN_ELIGIBLE_STATUSES = {
     EpisodeStatus.ALIGNING,
     EpisodeStatus.RENDERING,
-    EpisodeStatus.QC,
     EpisodeStatus.READY,
     EpisodeStatus.PUBLISHED,
 }

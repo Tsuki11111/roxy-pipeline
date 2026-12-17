@@ -16,10 +16,10 @@
 
 ## 项目定位
 
-AI 科普视频自动生成 Agent 系统：文章导入 → AI 结构化脚本/润色 → 分镜 → 逐句 TTS/对齐 → HTML 卡片/逐帧渲染 → ffmpeg 拼接 → 质检。
+AI 科普视频自动生成 Agent 系统：文章导入 → AI 结构化脚本/润色 → 分镜 → 逐句 TTS/对齐 → HTML 卡片/逐帧渲染 → ffmpeg 拼接（成片由用户自行质检）。
 
 - **个人自用项目**；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守需求文档第 11 章。
-- **当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M4.3 规则/DeepSeek 多模态质检 + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ M8 多风格视频（16 种可选风格、分镜组固定风格）+ 渲染时 DeepSeek 联网图片搜索已跑通；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
+- **当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ M8 多风格视频（16 种可选风格、分镜组固定风格）+ 渲染时 DeepSeek 联网图片搜索已跑通；**质检模块与资产 AI 图片检查已移除（2026-12-17），渲染完成直接进入 `READY`，由用户自行质检**；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 - **GitHub**：<https://github.com/Tsuki11111/roxy-pipeline>（Public）。
 - **仓库不包含**：`.env`、洛琪希参考图/立绘、`tmp/`、私有 character pack。
 
@@ -55,7 +55,7 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 
 ### 2. LangGraph 边界
 
-- LangGraph 只做 `storyboard_graph` / `qc_repair_graph`；脚本来自文章导入与文稿优化，不再有按主题生成脚本的图。
+- LangGraph 只做 `storyboard_graph`；脚本来自文章导入与文稿优化，不再有按主题生成脚本的图。
 - 媒体流水线（TTS、渲染、拼接）仍由 SQLite 状态机 + Celery 负责。
 - `episode.status` 是业务事实来源；LangGraph checkpoint 不是。
 - 图节点不直接跑 Chromium/ffmpeg/TTS。
@@ -65,7 +65,7 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 - 文本/代码主模型：DeepSeek `deepseek-flash`（当前 Key 只开放这个模型）。
 - 豆包 Pro：仅备选/A-B，不阻塞主流程。
 - 图像素材：火山方舟 Seedream 5.0 Pro，生成候选后**人工筛选、固定资产化**；仅限原创角色/背景/装饰，洛琪希会被版权过滤，不能 AI 复刻。文本→素材规划由 `app/agents/asset/` 的 Asset Agent 用 DeepSeek + `reuse_key` 复用，缺失才生成，Prompt 在 `prompts/asset/`。
-- 视觉质检：统一用 **DeepSeek `deepseek-flash` 多模态**；图片资产直接传图检查，完整视频按镜头/时间点抽帧 + ffmpeg 流指标一起送模型。不接入豆包 Vision 等第二视觉模型；确定性 DOM/几何规则仍作为前置检查。
+- 质检：质检模块（规则 + DeepSeek 多模态视频质检）与资产 AI 图片检查已于 2026-12-17 移除，成片和素材由用户自行检查；不要再新增视觉质检模型或 `review` 表/QC 状态。
 - Remotion 代码生成：`app/agents/remotion/` 用 DeepSeek `deepseek-flash`，每镜头一次调用，Prompt 在 `prompts/remotion/`，Skill 在 `app/agents/remotion/skills/remotion_shot/SKILL.md`。
 - 渲染联网图片：Remotion codegen 前由 `app/agents/remotion/web_images.py` 调用 DeepSeek 服务端工具 `deepseek_web_search`（Chat Completions，`response_format` 必须为 text，不能传 `json_object`）让 Agent 自主判断并搜索可下载的图片 URL；宿主 Python 负责下载（SSRF 校验、大小/格式/分辨率限制）、规范化到长边 ≤1600px，保存到 `data/assets/web_image/` 并入库为 `AssetType.WEB_IMAGE`（`source=web_search`、`status=CANDIDATE`、`reference=来源页`、`meta.license/image_url`），同时复制到 workdir `public/assets/` 和 `web_images.json` sidecar。镜头 payload 增加 `web_images` 与 `assets[kind=web_image]`，生成代码只能用 `Img` + `staticFile` 引用，禁止外链；搜索/下载失败自动降级。配置 `REMOTION_WEB_SEARCH_ENABLED` / `REMOTION_WEB_SEARCH_MAX_IMAGES` / `REMOTION_WEB_SEARCH_TIMEOUT_S`。网络图片为候选素材，发布前需人工确认许可/水印。
 - **TTS：本地 IndexTTS2 zero-shot 声音克隆**（Python 3.11 独立环境 + 常驻 HTTP 服务），不使用付费云 TTS；参考音固定为 `data/assets/voice/indextts2/reference.wav`。
@@ -82,7 +82,7 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 - **每镜头一个 Composition**：LLM 只生成 `src/shots/shot_<seq>.tsx`；Root、Composition ID、时长、尺寸、素材映射由 Python 生成，LLM 不得改。
 - **多风格皮肤**：Python 生成 Root 时为每个镜头包 `<StyleProvider styleId={...}>`（取自该镜头所属分镜组的固定风格）；`Stage`/`PaperCard` 通过 `useEpisodeStyle()` 自动换肤。16 份风格指南在 `prompts/remotion/styles/*.md`，生成代码按当前镜头的「当前视频风格指南」执行，不得用内联样式覆盖 `PaperCard` 皮肤。缓存键包含每镜头 style id，`prompt_hash` 包含全部风格指南。
 - **风格选择接口**：`GET /api/v1/styles`（16 种可选）；`GET /api/v1/episodes/{id}/style`（分镜组及生效风格）；`PUT /api/v1/episodes/{id}/style`（`{"style_ids": [...]}`，多选风格列表）；`PUT /api/v1/episodes/{id}/style/group`（`{"group_key": "...", "style_id": "..."}`，固定某分镜组风格）。脚本确认前 409；未显式指定的分组按风格列表顺序循环分配；已有 Remotion 代码时只重生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。
-- **镜头级 Agent 修改**：编辑器「镜头属性」提供修改说明输入框，`POST /episodes/{id}/remotion/shots/{shot_id}/revise` 把当前 TSX + 说明交给 Agent 只重生成该镜头，成功后自动重渲染；质检「去修复」会把问题、建议和证据帧带入输入框。仍走同一套 Docker 校验、缓存键和 READY 闸口。
+- **镜头级 Agent 修改**：编辑器「镜头属性」提供修改说明输入框，`POST /episodes/{id}/remotion/shots/{shot_id}/revise` 把当前 TSX + 说明交给 Agent 只重生成该镜头，成功后自动重渲染。仍走同一套 Docker 校验、缓存键和 READY 闸口。
 - **视觉连续性**：分镜输出 `continuity_group` 与 `scene`（setting + entities）；同组共享背景和实体设定，codegen 按组串行，后一镜复用前一镜实体造型；实体节点必须带 `data-entity="<id>"`，缺失会重试并失败。
 - **角色层级**：`Stage` 用 `isolation:isolate` 建立独立层叠上下文；`Character` 固定 `zIndex:-1`，所有 SVG 图示、PaperCard 和文字都在角色上方。生成代码不得把 Character 包进动画/变换容器，角色 zIndex ≤5、PaperCard ≥8。
 - 生成代码只能在 **Docker 沙箱**执行（`--network none --read-only --user 10001 --cpus 2 -m 3g --pids-limit 256`），禁止在宿主机直接 `npm run`。
@@ -117,9 +117,9 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 - **Remotion 沙箱**：需要 Docker；优先用 `scripts/dev/build_remotion.ps1` 构建镜像（构建后清理悬空镜像和 7 天前 Build Cache），tag 与 `REMOTION_IMAGE` 一致（默认 `roxy-remotion:4.0.539`）。沙箱容器带 `--init`、内存/swap 上限和限容 tmpfs，超时会主动删除；生成代码在 `tmp/remotion/`；镜像 digest + 版本进入镜头缓存键。Windows Git Bash 挂载路径需 `MSYS_NO_PATHCONV=1`。
 - **IndexTTS2 独立环境**：主项目 Python 3.12；IndexTTS2 固定在 `data/tools/indextts-venv`（Python 3.11 + torch 2.8 cu128），由 `scripts/runtime/indextts_server.py` 常驻 `127.0.0.1:8765`；模型在 `data/assets/voice/indextts2/`（gitignore）。8GB 显存下用 fp16，并把 Wav2Vec2-BERT 放 CPU 做一次性音色编码。TTS 是可选组件，未安装时跳过配音。
 - **对齐**：默认句级对齐（`ALIGN_LEVEL=sentence`），配音本身产出每句起止时间，字幕整句显示，不加载对齐模型。字级对齐为可选（`ALIGN_LEVEL=char`）：同一 Python 3.11 环境运行 `scripts/runtime/align_words.py`，中文模型在 `data/assets/voice/align/wav2vec2-chinese/`；`align.episode` 与 `voice.episode` 都在 media 队列，TTS 并发固定 1。
-- **内存自动回收**：配音结束停掉 IndexTTS2（`TTS_UNLOAD_AFTER_VOICE=true`），对齐前再兜底 `/shutdown`（`ALIGN_STOP_TTS=true`）；每个镜头渲染后、对齐/QC/拼接结束都调用 `release_memory()`。TTS 下次配音自动重启。16GB 本机不要关闭这些行为。
+- **内存自动回收**：配音结束停掉 IndexTTS2（`TTS_UNLOAD_AFTER_VOICE=true`），对齐前再兜底 `/shutdown`（`ALIGN_STOP_TTS=true`）；每个镜头渲染后、对齐/拼接结束都调用 `release_memory()`。TTS 下次配音自动重启。16GB 本机不要关闭这些行为。
 - **最终视频输出**：渲染完成后写到 `output/YYYYMMDD-HHMMSS_<episode_id8>/episode.mp4`，同目录写 `metadata.json`；`episode.output_path` 指向该文件，只写本地文件系统。
-- **单机资源**：数据目录为 `data/`、`output/`、`tmp/`；它们都在 gitignore 中，升级/重装前手动备份。`workflow.cleanup` 每日清理过期 `tmp/remotion`（30 天）、`tmp/renders`（7 天）、`tmp/qc`（3 天）；成片默认保留最新 `OUTPUT_KEEP_VERSIONS=2` 版，QC 只保留 review 证据帧。`output/` 当前版本、`data/assets`、`data/tools` 不自动删除。
+- **单机资源**：数据目录为 `data/`、`output/`、`tmp/`；它们都在 gitignore 中，升级/重装前手动备份。`workflow.cleanup` 每日清理过期 `tmp/remotion`（30 天）、`tmp/renders`（7 天）；成片默认保留最新 `OUTPUT_KEEP_VERSIONS=2` 版。`output/` 当前版本、`data/assets`、`data/tools` 不自动删除。
 - **后端禁止写死服务地址**：数据库、Redis、API 地址全部从环境变量 / `Settings` 读取；业务模块不出现 `localhost` 或容器名。地址只出现在 `.env` 和 compose 的环境变量里。
 - 磁盘建议：程序 + 依赖约 5GB；TTS 模型/venv 约 16GB；生成产物另计，建议至少预留 30GB。
 - 端口：API 8000、Vite 5173、Redis 6380；Remotion 沙箱只在 Docker 内部运行。

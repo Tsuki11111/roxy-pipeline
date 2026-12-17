@@ -12,7 +12,6 @@ export const statusMeta: Record<
   VOICING: { label: "配音中", color: "processing" },
   ALIGNING: { label: "对齐中", color: "processing" },
   RENDERING: { label: "渲染中", color: "processing" },
-  QC: { label: "质检中", color: "orange" },
   READY: { label: "待发布", color: "success" },
   PUBLISHED: { label: "已发布", color: "purple" },
   CANCELLED: { label: "已取消", color: "default" },
@@ -24,15 +23,13 @@ const ACTIVE_STATUSES = new Set([
   "VOICING",
   "ALIGNING",
   "RENDERING",
-  "QC",
 ]);
 const WAITING_LABELS: Record<string, string> = {
   SCRIPTING: "脚本生成已完成，等待进入下一步",
   STORYBOARDING: "分镜已生成，等待确认",
   VOICING: "配音已完成，等待对齐",
   ALIGNING: "对齐已完成，等待渲染",
-  RENDERING: "渲染已完成，等待质检",
-  QC: "质检已完成，等待发布",
+  RENDERING: "渲染已完成，等待发布",
 };
 
 export function episodeStatusMeta(
@@ -44,7 +41,7 @@ export function episodeStatusMeta(
   if (ACTIVE_STATUSES.has(status) && !currentNode) {
     if (status === "RENDERING") {
       return {
-        label: hasOutput ? "渲染已完成，等待质检" : "等待渲染",
+        label: hasOutput ? "渲染已完成，等待发布" : "等待渲染",
         color: "gold",
       };
     }

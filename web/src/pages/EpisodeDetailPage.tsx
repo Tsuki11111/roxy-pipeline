@@ -7,7 +7,6 @@ import {
   Descriptions,
   Empty,
   Form,
-  Image,
   Input,
   InputNumber,
   Modal,
@@ -33,8 +32,6 @@ import { api } from "../api";
 import type {
   Episode,
   EpisodeAudioRead,
-  QcFocusIssue,
-  QcReport,
   ScriptLine,
   ScriptRead,
   Shot,
@@ -55,7 +52,6 @@ const ACTIVE_STATUSES = [
   "VOICING",
   "ALIGNING",
   "RENDERING",
-  "QC",
 ];
 const STAGE_PERCENT: Record<string, number> = {
   SCRIPTING: 12,
@@ -63,7 +59,6 @@ const STAGE_PERCENT: Record<string, number> = {
   VOICING: 60,
   ALIGNING: 72,
   RENDERING: 88,
-  QC: 96,
 };
 const NODE_LABELS: Record<string, string> = {
   "script.generate": "脚本 Agent：正在拆分章节、写逐句台词",
@@ -71,7 +66,6 @@ const NODE_LABELS: Record<string, string> = {
   "voice.episode": "IndexTTS2：正在逐句合成配音",
   "align.episode": "字级对齐：正在计算每句时间",
   "render.episode": "渲染：正在逐镜头生成画面",
-  "qc.episode": "质检：规则检查 + DeepSeek 抽帧审查",
 };
 
 export default function EpisodeDetailPage() {
@@ -83,8 +77,6 @@ export default function EpisodeDetailPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [activeTab, setActiveTab] = useState("overview");
-  const [focusShotSeq, setFocusShotSeq] = useState<number | null>(null);
-  const [focusIssue, setFocusIssue] = useState<QcFocusIssue | null>(null);
   const [activeSince, setActiveSince] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
   const [styles, setStyles] = useState<VideoStyle[]>([]);
@@ -217,10 +209,6 @@ export default function EpisodeDetailPage() {
       case "ALIGNING":
         items.push({ label: "开始对齐", name: "align", primary: true });
         items.push({ label: "重试对齐", name: "retry-align" });
-        break;
-      case "QC":
-        items.push({ label: "重新质检", name: "qc", primary: true });
-        items.push({ label: "重试质检", name: "retry-qc" });
         break;
       case "READY":
         items.push({ label: "生成发布包", name: "package", primary: true });
@@ -441,22 +429,6 @@ export default function EpisodeDetailPage() {
             children: <AudioTab episode={episode} refreshKey={refreshKey} />,
           },
           {
-            key: "qc",
-            label: "质检",
-            children: (
-              <QcTab
-                episode={episode}
-                refreshKey={refreshKey}
-                onChanged={refresh}
-                onFix={(issue) => {
-                  setFocusShotSeq(issue.seq);
-                  setFocusIssue(issue);
-                  setActiveTab("editor");
-                }}
-              />
-            ),
-          },
-          {
             key: "editor",
             label: "剪辑",
             children: (
@@ -464,9 +436,6 @@ export default function EpisodeDetailPage() {
                 episode={episode}
                 refreshKey={refreshKey}
                 onChanged={refresh}
-                focusShotSeq={focusShotSeq}
-                focusIssue={focusIssue}
-                onIssueHandled={() => setFocusIssue(null)}
                 styleName={styleName}
               />
             ),
@@ -521,14 +490,13 @@ function Overview({
       </Card>
       <Card title="流程">
         <Space wrap size={8}>
-          {["脚本", "分镜", "配音", "对齐", "渲染", "质检", "发布"].map((step, index) => {
+          {["脚本", "分镜", "配音", "对齐", "渲染", "发布"].map((step, index) => {
             const order = [
               "SCRIPT_REVIEW",
               "STORYBOARDING",
               "VOICING",
               "ALIGNING",
               "RENDERING",
-              "QC",
               "READY",
             ];
             const current = order.indexOf(episode.status);
@@ -587,7 +555,7 @@ function ScriptTab({
   const save = async () => {
     if (!editing) return;
     try {
-      if (["READY", "QC"].includes(episode.status)) {
+      if (episode.status === "READY") {
         await api.reviseLine(episode.id, editing.id, text);
         message.success("已提交局部重跑");
       } else {
@@ -923,138 +891,6 @@ function AudioTab({ episode, refreshKey }: { episode: Episode; refreshKey: numbe
             },
             { title: "采样率", dataIndex: "sample_rate", width: 100 },
             { title: "文件", dataIndex: "path", ellipsis: true },
-          ]}
-        />
-      </Card>
-    </Space>
-  );
-}
-
-function QcTab({
-  episode,
-  refreshKey,
-  onChanged,
-  onFix,
-}: {
-  episode: Episode;
-  refreshKey: number;
-  onChanged: () => void;
-  onFix: (issue: QcFocusIssue) => void;
-}) {
-  const { message } = App.useApp();
-  const [data, setData] = useState<QcReport | null>(null);
-
-  const load = () => {
-    api.getQc(episode.id).then(setData).catch((error) => message.error(String(error)));
-  };
-
-  useEffect(load, [episode.id, episode.status, episode.updated_at, episode.version, refreshKey]);
-
-  const resolve = async (reviewId: string) => {
-    try {
-      await api.resolveReview(reviewId);
-      message.success("已标记处理");
-      load();
-      onChanged();
-    } catch (error) {
-      message.error(String(error));
-    }
-  };
-
-  return (
-    <Space direction="vertical" size={16} style={{ width: "100%" }}>
-      <Card>
-        <Space size={40} wrap>
-          <Statistic title="质检结论" value={data?.meta?.level ?? "—"} />
-          <Statistic title="错误" value={data?.meta?.errors ?? 0} />
-          <Statistic title="警告" value={data?.meta?.warnings ?? 0} />
-          <Statistic title="抽帧" value={data?.meta?.frame_count ?? 0} />
-        </Space>
-      </Card>
-      <Card title="检查项">
-        <Table
-          rowKey="id"
-          dataSource={data?.reviews ?? []}
-          pagination={false}
-          columns={[
-            { title: "检查项", dataIndex: "check_item", width: 220 },
-            {
-              title: "级别",
-              dataIndex: "level",
-              width: 100,
-              render: (level) => (
-                <Tag color={level === "PASS" ? "green" : level === "ERROR" ? "red" : "gold"}>
-                  {level}
-                </Tag>
-              ),
-            },
-            {
-              title: "详情",
-              dataIndex: "detail",
-              render: (detail) => (
-                <Space direction="vertical" size={2}>
-                  <span>{detail?.message ?? JSON.stringify(detail)}</span>
-                  {detail?.suggestion ? (
-                    <Typography.Text type="secondary">
-                      建议：{detail.suggestion}
-                    </Typography.Text>
-                  ) : null}
-                </Space>
-              ),
-            },
-            {
-              title: "证据",
-              dataIndex: "evidence_path",
-              width: 130,
-              render: (path) =>
-                path ? (
-                  <Image
-                    width={100}
-                    src={`/api/v1/episodes/${episode.id}/qc/evidence?path=${encodeURIComponent(path)}`}
-                  />
-                ) : (
-                  "—"
-                ),
-            },
-            {
-              title: "处理",
-              width: 220,
-              render: (_, row) =>
-                row.level === "PASS" ? (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ) : row.resolved_at ? (
-                  <Tag color="green">已处理</Tag>
-                ) : (
-                  <Space>
-                    {row.detail?.shot_seq || row.detail?.seq ? (
-                      <Button
-                        size="small"
-                        type="primary"
-                        onClick={() => {
-                          const seq = Number(
-                            row.detail?.shot_seq ?? row.detail?.seq,
-                          );
-                          if (!Number.isFinite(seq)) return;
-                          onFix({
-                            reviewId: row.id,
-                            seq,
-                            checkItem: row.check_item,
-                            level: row.level,
-                            message: row.detail?.message ?? "",
-                            suggestion: row.detail?.suggestion ?? "",
-                            evidencePath: row.evidence_path,
-                          });
-                        }}
-                      >
-                        去修复
-                      </Button>
-                    ) : null}
-                    <Button size="small" onClick={() => resolve(row.id)}>
-                      标记处理
-                    </Button>
-                  </Space>
-                ),
-            },
           ]}
         />
       </Card>

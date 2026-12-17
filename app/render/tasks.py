@@ -91,38 +91,13 @@ async def _mark_success(
             node.heartbeat_at = now
             node.output_ref = final_path
             node.error = None
-        qc_enabled = get_settings().qc_auto_run
         if episode is not None:
-            episode.status = (
-                EpisodeStatus.QC if qc_enabled else EpisodeStatus.READY
-            )
-            episode.current_node = "qc.episode" if qc_enabled else None
+            episode.status = EpisodeStatus.READY
+            episode.current_node = None
             episode.output_path = final_path
             episode.output_meta = exported["meta"]
             episode.health = "OK"
         await session.commit()
-
-        if qc_enabled and episode is not None:
-            try:
-                from app.qc.service import QcConflict, start_qc
-
-                await start_qc(session, episode_id)
-                await session.commit()
-            except QcConflict as exc:
-                logger.info("QC already queued or done for episode=%s: %s", episode_id, exc)
-                episode = await session.get(Episode, episode_id)
-                if episode is not None:
-                    if "already passed" in str(exc):
-                        episode.current_node = None
-                    episode.health = "OK"
-                await session.commit()
-            except Exception:
-                logger.exception("failed to queue QC for episode=%s", episode_id)
-                episode = await session.get(Episode, episode_id)
-                if episode is not None:
-                    episode.health = "FAILED"
-                    episode.current_node = None
-                await session.commit()
 
 
 async def _mark_failed(episode_id: str, node_run_id: str, error: str) -> None:

@@ -7,7 +7,6 @@ export type EpisodeStatus =
   | "VOICING"
   | "ALIGNING"
   | "RENDERING"
-  | "QC"
   | "READY"
   | "PUBLISHED"
   | "CANCELLED";
@@ -43,7 +42,6 @@ export interface Episode {
   storyboard_meta: Record<string, any> | null;
   audio_path: string | null;
   audio_meta: Record<string, any> | null;
-  qc_meta: Record<string, any> | null;
   output_meta: Record<string, any> | null;
   remotion_meta: Record<string, any> | null;
   version: number;
@@ -156,36 +154,6 @@ export interface EpisodeAudioRead {
   audio_path: string | null;
   meta: Record<string, any> | null;
   lines: LineAudio[];
-}
-
-export interface Review {
-  id: string;
-  episode_id: string;
-  check_item: string;
-  level: "PASS" | "WARNING" | "ERROR" | "MANUAL";
-  detail: Record<string, any>;
-  evidence_path: string | null;
-  resolved_by: string | null;
-  resolved_at: string | null;
-  created_at: string;
-}
-
-export interface QcReport {
-  episode_id: string;
-  status: EpisodeStatus;
-  health: string;
-  meta: Record<string, any> | null;
-  reviews: Review[];
-}
-
-export interface QcFocusIssue {
-  reviewId: string;
-  seq: number;
-  checkItem: string;
-  level: Review["level"];
-  message: string;
-  suggestion: string;
-  evidencePath: string | null;
 }
 
 export interface Asset {

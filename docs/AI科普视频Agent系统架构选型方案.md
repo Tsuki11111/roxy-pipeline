@@ -2,17 +2,19 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v1.23 |
+| 文档版本 | v1.25 |
 | 文档状态 | 本地单机方案已确认 |
-| 日期 | 2026-12-16 |
+| 日期 | 2026-12-17 |
 | 关联文档 | [需求分析文档](AI科普视频Agent系统需求分析文档.md)；[架构决策记录](decisions-architecture.md) |
-| 已确认约束 | Windows 单机运行；LLM 国内为主；TTS 用本地 IndexTTS2（可选组件），不做付费云 TTS；视觉质检统一用 `deepseek-flash` 多模态；`deepseek-flash` 文本主模型 + 火山方舟备选/图像 |
+| 已确认约束 | Windows 单机运行；LLM 国内为主；TTS 用本地 IndexTTS2（可选组件），不做付费云 TTS；`deepseek-flash` 文本主模型 + 火山方舟备选/图像；质检模块已移除，成片由用户自行检查 |
 | 推荐方案 | 方案 A：Python 模块化单体 + 进程级拆分 + Celery；AI 子图用 LangGraph |
-| 变更说明 | v1.24：取消后的视频期可通过 `POST /actions/resume` 恢复取消前阶段并续跑（`episode.cancelled_from` 记录原状态，旧数据按产物推断）；v1.23：新增渲染时 DeepSeek 联网图片搜索、渲染缓存 key 纳入注入后的网络图片，新增资产类型 `web_image`；v1.22：AI 生成脚本后估算时长（取消用户预设时长）；镜头允许 1–4 句合并、3–20 秒；新增 `shot_line`、`continuity_group`/`scene` 与同组串行视觉连续性；v1.21：移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署，改为 SQLite + 单 Redis（Celery broker）+ 本地文件系统，前端由 FastAPI 托管；v1.20：Remotion 成为唯一生产渲染器（`REMOTION_ONLY=true`），Playwright 仅保留测试/历史；新期配音/对齐后自动 codegen 再渲染，codegen 失败不再回退；v1.19：新期在配音/对齐完成后自动触发 Remotion codegen 再渲染（`REMOTION_AUTO_CODEGEN`），失败回退 Playwright；脚本单句上限 25→50 字；v1.18：Remotion 卡片、背景、字幕统一改为 Claude 暖纸风格（`PaperCard` 六种纸卡 × 四种纸色，暖纸舞台，纸墨字幕），删除终端卡/旧卡片组件；v1.17：Remotion 卡片改为 `TerminalCard` 二次元终端/代码块（terminal/editor/hud/console/snippet/chat × navy/purple/mint/rose），Python 按镜头排期约 1/3 纯演示、其余指定样式与切换配方（slide/zoom/flip/drop/reveal/push）；v1.16：Remotion 改为长段 `Board` 板书卡 + `<Sequence>` 演示分段，卡片切换使用大幅位移/缩放/旋转；禁用 `Card`/`Label`/`Caption` 作为画面文字；v1.15：新增 M6 Remotion 逐镜头代码生成 Agent，Remotion 取代 Playwright 成为默认镜头渲染器（Playwright 保留回退），新增 Docker 沙箱、镜头级 code hash 与 `remotion_shot` 表；v1.14：编辑器新增独立贴图层、图片上传与 Seedream 生成（DeepSeek 写提示词）；v1.13：新增分镜时间线编辑器、成片视频流与视觉编辑重渲染接口，`PATCH /shots` 支持卡片文案与逐镜头背景；v1.12：默认改为句级对齐（`ALIGN_LEVEL=sentence`），字幕整句显示，字级 wav2vec2 对齐改为可选；v1.11：移除按主题生成脚本（`script_graph` / topic 模块 / confirm-topic / retry-script / regenerate-script），脚本唯一来源改为文章导入 + 可选润色；新增取消/删除期接口；v1.10：新增文稿生活化润色 Agent 与 Web 控制台；v1.9：新增半身反应镜头与角色滑入、输出时间戳目录与 MinIO 上传；v1.8：新增 Asset Agent（文本→无文字演示素材，reuse_key 复用，暂不引入 RAG）；v1.7：新增 M5.1 局部修改、镜头缓存、续跑与发布包；v1.6：新增 M4.3 规则 + DeepSeek 多模态质检与 review 报告；v1.5：新增 M4.2 字级强制对齐与字幕时间锚点；v1.4：TTS 改为本地 IndexTTS2 zero-shot（ADR-007）；v1.3：按实测调整模型路由（flash 主模型），新增 Seedream 素材生成与 HTML 卡片边界；v1.2：补充 LLM 账号约束；v1.1：补充 LangGraph；v1.0：初版 |
+| 变更说明 | v1.25（2026-12-17）：删除质检模块（规则 + DeepSeek 多模态视频质检）、`EpisodeStatus.QC`、`review` 表与 `episode.qc_meta`、`qc.episode` 任务、QC API 与前端质检 Tab；同时删除资产 AI 图片检查（`POST /assets/{id}/check`、`ASSET_AGENT_AUTO_CHECK`）；渲染完成直接 `RENDERING → READY`，成片与素材由用户自行检查；v1.24：取消后的视频期可通过 `POST /actions/resume` 恢复取消前阶段并续跑（`episode.cancelled_from` 记录原状态，旧数据按产物推断）；v1.23：新增渲染时 DeepSeek 联网图片搜索、渲染缓存 key 纳入注入后的网络图片，新增资产类型 `web_image`；v1.22：AI 生成脚本后估算时长（取消用户预设时长）；镜头允许 1–4 句合并、3–20 秒；新增 `shot_line`、`continuity_group`/`scene` 与同组串行视觉连续性；v1.21：移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署，改为 SQLite + 单 Redis（Celery broker）+ 本地文件系统，前端由 FastAPI 托管；v1.20：Remotion 成为唯一生产渲染器（`REMOTION_ONLY=true`），Playwright 仅保留测试/历史；新期配音/对齐后自动 codegen 再渲染，codegen 失败不再回退；v1.19：新期在配音/对齐完成后自动触发 Remotion codegen 再渲染（`REMOTION_AUTO_CODEGEN`），失败回退 Playwright；脚本单句上限 25→50 字；v1.18：Remotion 卡片、背景、字幕统一改为 Claude 暖纸风格（`PaperCard` 六种纸卡 × 四种纸色，暖纸舞台，纸墨字幕），删除终端卡/旧卡片组件；v1.17：Remotion 卡片改为 `TerminalCard` 二次元终端/代码块（terminal/editor/hud/console/snippet/chat × navy/purple/mint/rose），Python 按镜头排期约 1/3 纯演示、其余指定样式与切换配方（slide/zoom/flip/drop/reveal/push）；v1.16：Remotion 改为长段 `Board` 板书卡 + `<Sequence>` 演示分段，卡片切换使用大幅位移/缩放/旋转；禁用 `Card`/`Label`/`Caption` 作为画面文字；v1.15：新增 M6 Remotion 逐镜头代码生成 Agent，Remotion 取代 Playwright 成为默认镜头渲染器（Playwright 保留回退），新增 Docker 沙箱、镜头级 code hash 与 `remotion_shot` 表；v1.14：编辑器新增独立贴图层、图片上传与 Seedream 生成（DeepSeek 写提示词）；v1.13：新增分镜时间线编辑器、成片视频流与视觉编辑重渲染接口，`PATCH /shots` 支持卡片文案与逐镜头背景；v1.12：默认改为句级对齐（`ALIGN_LEVEL=sentence`），字幕整句显示，字级 wav2vec2 对齐改为可选；v1.11：移除按主题生成脚本（`script_graph` / topic 模块 / confirm-topic / retry-script / regenerate-script），脚本唯一来源改为文章导入 + 可选润色；新增取消/删除期接口；v1.10：新增文稿生活化润色 Agent 与 Web 控制台；v1.9：新增半身反应镜头与角色滑入、输出时间戳目录与 MinIO 上传；v1.8：新增 Asset Agent（文本→无文字演示素材，reuse_key 复用，暂不引入 RAG）；v1.7：新增 M5.1 局部修改、镜头缓存、续跑与发布包；v1.6：新增 M4.3 规则 + DeepSeek 多模态质检与 review 报告；v1.5：新增 M4.2 字级强制对齐与字幕时间锚点；v1.4：TTS 改为本地 IndexTTS2 zero-shot（ADR-007）；v1.3：按实测调整模型路由（flash 主模型），新增 Seedream 素材生成与 HTML 卡片边界；v1.2：补充 LLM 账号约束；v1.1：补充 LangGraph；v1.0：初版 |
 
 > 本文档回答“用什么做、怎么拆、怎么部署、接口长什么样”。需求编号（F-xx / N-xx / A-xx）沿用需求分析文档，不重复展开。
 
 > **2026-11-01 运行时变更（当前有效）**：项目改为 Windows 单机、一键安装方向，已移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署。当前实现为 SQLite + 单 Redis（Celery broker）+ 本地文件系统，前端由 FastAPI 托管 `web/dist`。本文以下涉及上述组件的部署、端口和接口设计保留为历史方案，当前落地以 README/HANDOFF 为准。
+
+> **2026-12-17 质检模块移除（当前有效）**：已删除 `app/qc/`、`QC` 状态、`review` 表、`episode.qc_meta`、QC API/队列/清理以及资产图片 AI 检查；流水线在 `RENDERING` 完成后直接进入 `READY`，由用户自行预览/审片。下文第 9.1、9.2、11.5、12.2 节及附录 A/B 中与 QC/review 相关的内容仅作历史参考。
 
 ---
 
@@ -20,10 +22,10 @@
 
 | 决策 | 选择 | 一句话理由 |
 |---|---|---|
-| 主语言 | Python 3.12 | LLM、TTS、强制对齐、视觉质检、ffmpeg 封装的主生态都在 Python，避免 Java/Python 双语言桥接 |
+| 主语言 | Python 3.12 | LLM、TTS、强制对齐、ffmpeg 封装的主生态都在 Python，避免 Java/Python 双语言桥接 |
 | 架构形态 | 模块化单体 + 进程级拆分 | 一套代码库，按进程拆成 api / workflow / agent / media / render，先不付微服务成本 |
 | 工作流 | SQLite 状态机 + Celery | 需求的状态机、断点续跑、局部重跑用“数据库状态 + 幂等节点 + 内容寻址缓存”即可；Temporal 作为规模化备选 |
-| AI 子图编排 | LangGraph + MemorySaver | 分镜/QC 的循环、条件分支和局部中断用图表达；本地进程内 checkpoint，脚本导入/润色是单次结构化调用 |
+| AI 子图编排 | LangGraph + MemorySaver | 分镜的循环、条件分支和局部中断用图表达；本地进程内 checkpoint，脚本导入/润色是单次结构化调用 |
 | 素材生成 | 火山方舟 Seedream（可替换） | 原创角色/背景/装饰用 AI 生成候选，人工筛选后固定资产化；含文字卡片仍用 HTML |
 | 渲染 | Remotion（每镜头 LLM 生成 TSX，Docker 沙箱）+ ffmpeg | 唯一渲染器；Playwright 已移除 |
 | 存储 | SQLite + 本地文件系统 | 元数据进 SQLite，大文件写 `data/assets` 和 `output/`；没有对象存储 |
@@ -474,13 +476,6 @@ ALIGNING（对齐）
 RENDERING（渲染）
   │
   ▼
-QC（质检）
-  │
-  ├── 脚本问题 ──────► SCRIPT_REVIEW
-  ├── 配音问题 ──────► VOICING
-  ├── 画面问题 ──────► RENDERING
-  │
-  ▼
 READY（待发布）
   │ 人工标记已发布
   ▼
@@ -492,8 +487,8 @@ PUBLISHED（已发布）
 **状态规则：**
 
 - 只有 `operator` / `admin` 能推进人工闸口；`reviewer` 只能审片和提交修改意见。
-- `QC` 不通过时，按 `review` 的问题类型回退；一次可回退多个节点，但按最早受影响的阶段回退。
-- `READY` 的前置条件：没有未处理的“人工介入”review；成片、封面、元数据、SRT 全部存在且校验通过。
+- `QC` 状态与 `review` 表已于 2026-12-17 移除；渲染完成后直接进入 `READY`，由用户自行质检，不再有自动回退状态。
+- `READY` 的前置条件：成片存在且校验通过（渲染成功即写 `READY`）。
 - `PUBLISHED` 只表示“本地发布包已确认”，不包含自动上传平台（非目标）。
 - 每一步状态转换写 `audit_log` 和 `outbox_event`，记录操作人（用户/系统）和时间戳。
 
@@ -510,7 +505,6 @@ PUBLISHED（已发布）
 | 素材 | `asset.generate`, `asset.postprocess`, `asset.ingest` | 候选图 / asset 记录 | 按候选/按素材 |
 | 镜头 | `render.shot` | shot_<seq>.mp4 | 按镜头 |
 | 拼接 | `render.concat`, `render.cover`, `render.package` | episode.mp4 / cover / metadata | 全片一次 |
-| 质检 | `qc.script`, `qc.audio`, `qc.frame`, `qc.align` | review[] | 按检查项/按镜头 |
 
 **节点粒度原则：**
 
@@ -1291,12 +1285,9 @@ reuse_key → 查 asset 表
 | POST | `/episodes/{id}/actions/align` | 可选：开始字级强制对齐，投递 media 队列 | operator/admin |
 | POST | `/episodes/{id}/actions/retry-align` | 重跑失败的对齐 | operator/admin |
 | GET | `/episodes/{id}/audio` | 逐句音频、句级与字级对齐 | 登录用户 |
-| POST | `/episodes/{id}/actions/qc` | 开始规则 + DeepSeek 多模态质检 | operator/admin |
-| POST | `/episodes/{id}/actions/retry-qc` | 重跑失败的质检 | operator/admin |
-| GET | `/episodes/{id}/qc` | QC 汇总与 review 明细 | 登录用户 |
 | POST | `/episodes/{id}/actions/build-render-spec` | 由 shot 表生成渲染 spec | operator/admin |
 | GET | `/episodes/{id}/video` | 成片视频流（支持 Range） | 登录用户 |
-| POST | `/episodes/{id}/actions/rerender` | 视觉编辑后重建 spec 并重新渲染（READY/PUBLISHED/QC） | operator/admin |
+| POST | `/episodes/{id}/actions/rerender` | 视觉编辑后重建 spec 并重新渲染（READY/PUBLISHED） | operator/admin |
 | PATCH | `/shots/{shot_id}` | 编辑单个镜头（含卡片文案与视觉属性） | operator/admin |
 | POST | `/episodes/{id}/actions/generate-remotion` | 为整期或指定镜头生成 Remotion TSX | operator/admin |
 | POST | `/episodes/{id}/remotion/shots/{shot_id}/revise` | 按用户修改说明重生成单个镜头并自动重渲染 | operator/admin |
@@ -1305,8 +1296,6 @@ reuse_key → 查 asset 表
 | GET | `/episodes/{id}/style` | 当前风格列表与分镜组固定风格（生效值） | 登录用户 |
 | PUT | `/episodes/{id}/style` | 保存多选风格列表（`style_ids`） | operator/admin |
 | PUT | `/episodes/{id}/style/group` | 固定某分镜组风格（`group_key` + `style_id`） | operator/admin |
-| GET | `/episodes/{id}/qc` | 质检报告 | 登录用户 |
-| POST | `/reviews/{review_id}/resolve` | 处理人工介入项 | reviewer/admin |
 | GET | `/episodes/{id}/output` | 成片/封面/元数据/字幕的预签名 URL | 登录用户 |
 | GET | `/episodes/{id}/package` | 发布包清单 | 登录用户 |
 | POST | `/assets` | 上传角色/背景/字体 | admin |
@@ -1317,7 +1306,6 @@ reuse_key → 查 asset 表
 | POST | `/assets/generate` | 文本生成无文字演示素材；先查 `reuse_key` 复用，缺失才生成候选 | admin |
 | GET | `/assets/candidates` | 候选列表 | 登录用户 |
 | POST | `/assets/{id}/approve` | 候选入库 | admin |
-| POST | `/assets/{id}/check` | 用 DeepSeek 多模态检查图片资产 | admin |
 | POST | `/assets/{id}/reject` | 拒绝候选 | admin |
 | GET | `/assets` | 资产列表 | 登录用户 |
 | DELETE | `/assets/{id}` | 删除资产（检查引用） | admin |
@@ -1707,7 +1695,6 @@ roxy_pipeline/
 │  │  ├─ asset/
 │  │  └─ remotion/         # 每镜头 TSX 生成 + Docker 沙箱 + Skill
 │  ├─ voice/               # 逐句 TTS、句级/字级对齐、音轨装配
-│  ├─ qc/                  # 规则 + DeepSeek 多模态质检
 │  ├─ publish/             # 本地发布包
 │  ├─ storage/             # paths/assets/output 本地文件读写
 │  ├─ render/              # Remotion 渲染、编码、时间线

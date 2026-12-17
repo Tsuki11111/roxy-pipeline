@@ -47,7 +47,7 @@ export default function DashboardPage() {
       ["READY", "PUBLISHED"].includes(item.status),
     ).length;
     const active = episodes.filter((item) =>
-      ["SCRIPTING", "STORYBOARDING", "VOICING", "ALIGNING", "RENDERING", "QC"].includes(
+      ["SCRIPTING", "STORYBOARDING", "VOICING", "ALIGNING", "RENDERING"].includes(
         item.status,
       ),
     ).length;

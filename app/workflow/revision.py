@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.voice.service import start_voice
@@ -10,7 +9,6 @@ from app.models.core import (
     Episode,
     EpisodeStatus,
     NodeRun,
-    Review,
     ScriptLine,
 )
 from app.workflow.state_machine import transition_episode
@@ -37,7 +35,7 @@ async def revise_line(
         raise RevisionConflict(
             f"episode status {episode.status.value} cannot be revised"
         )
-    if episode.status not in {EpisodeStatus.READY, EpisodeStatus.QC}:
+    if episode.status != EpisodeStatus.READY:
         raise RevisionConflict(
             f"episode status {episode.status.value} must be edited via script API"
         )
@@ -55,8 +53,7 @@ async def revise_line(
     line.char_count = len(text)
     line.version += 1
 
-    await session.execute(delete(Review).where(Review.episode_id == episode_id))
-    episode.qc_meta = None
+    await session.flush()
     episode.health = "OK"
     episode.current_node = None
 

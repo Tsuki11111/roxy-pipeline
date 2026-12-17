@@ -197,7 +197,6 @@ async def rerender_episode(
     elif episode.status not in {
         EpisodeStatus.READY,
         EpisodeStatus.PUBLISHED,
-        EpisodeStatus.QC,
     }:
         raise RenderConflict("episode is not ready for rerender")
 

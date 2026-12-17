@@ -31,7 +31,6 @@ const RUNNING_STATUSES = [
   "VOICING",
   "ALIGNING",
   "RENDERING",
-  "QC",
 ];
 
 export default function EpisodesPage() {

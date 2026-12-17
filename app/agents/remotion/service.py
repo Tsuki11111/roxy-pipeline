@@ -58,7 +58,7 @@ from app.models.core import (
     Series,
     Shot,
 )
-from app.providers.llm import build_llm
+from app.providers.llm import LLMTruncatedError, build_llm
 from app.render.service import _char_timings_from_audio
 from app.render.timeline import build_timeline
 from app.storage.paths import PROJECT_ROOT
@@ -210,9 +210,15 @@ def _check_layout(code: str, payload: dict) -> None:
         if issue:
             raise RemotionPolicyError(issue + "；角色与卡片不得有任何交集。")
 
+    def inside_svg(position: int) -> bool:
+        prefix = code[:position]
+        return len(re.findall(r"<svg\b", prefix)) > len(re.findall(r"</svg>", prefix))
+
     for match in re.finditer(r"<([A-Z][A-Za-z0-9]*)\b([^>]*?)/?>", code):
         tag, attrs = match.group(1), match.group(2)
         if tag in {"Character", "Stage", "Sequence", "PaperCard", "AbsoluteFill"}:
+            continue
+        if inside_svg(match.start()):
             continue
         x = numeric(attrs, "x")
         if x is None:
@@ -233,11 +239,19 @@ def _check_continuity(code: str, payload: dict) -> str | None:
         for entity in entities
         if isinstance(entity, dict) and entity.get("id")
     ]
+    def has_marker(entity_id: str) -> bool:
+        if f'data-entity="{entity_id}"' in code or f"data-entity='{entity_id}'" in code:
+            return True
+        if f"data-entity={{`{entity_id}`}}" in code:
+            return True
+        if re.search(r"data-entity=\{[^}]+\}", code):
+            return bool(
+                re.search(rf"""(['"`]){re.escape(entity_id)}\1""", code)
+            )
+        return False
+
     missing = [
-        entity_id
-        for entity_id in dict.fromkeys(ids)
-        if f'data-entity="{entity_id}"' not in code
-        and f"data-entity='{entity_id}'" not in code
+        entity_id for entity_id in dict.fromkeys(ids) if not has_marker(entity_id)
     ]
     if missing:
         return (
@@ -856,21 +870,37 @@ async def generate_remotion_code(
     semaphore = asyncio.Semaphore(max(1, settings.remotion_codegen_concurrency))
     skill = load_skill()
 
+    def _retry_feedback(error: Exception, previous: str) -> str:
+        message = str(error).strip() or error.__class__.__name__
+        parts: list[str] = []
+        if previous:
+            parts.append(previous)
+        if isinstance(error, LLMTruncatedError):
+            parts.append(
+                "上一次输出超过 max_tokens 被截断。请严格精简：单镜头 TSX 代码"
+                "≤7000 字符 / 180 行，删除重复图形、冗长数组和多余样式，"
+                "只保留必要元素；只输出一个合法 JSON 对象，不要解释。"
+            )
+        else:
+            if any(
+                token in message
+                for token in ("进入角色区域", "与中间角色重叠", "右边界")
+            ):
+                parts.append(
+                    "请调整布局：角色在左时所有卡片和图示组件必须整体放在 "
+                    "x ≥ 840 的安全区（建议统一 x=900 / left={900}，宽度 ≤ 900），"
+                    "不要出现 x={0} 或 left={0}；角色在右时右边界 ≤ 1080；"
+                    "角色居中时放在左侧 x ≤ 600 或右侧 x ≥ 1320。"
+                )
+            parts.append(f"请修正以下问题并输出完整可运行的 TSX：{message}")
+        return "\n".join(parts)
+
     async def _generate_with_retry(payload: dict, error_feedback: str | None = None):
         revision = payload.get("revision") or {}
         style_guide = style_guides[payload["style"]["id"]]
-        try:
-            return await _generate_one(
-                llm,
-                context=context,
-                payload=payload,
-                skill=skill,
-                style_guide=style_guide,
-                error_feedback=error_feedback,
-                instruction=str(revision.get("instruction") or ""),
-                current_code=str(revision.get("current_code") or ""),
-            )
-        except RemotionPolicyError as exc:
+        feedback = (error_feedback or "").strip()
+        last_error: Exception | None = None
+        for attempt in range(3):
             try:
                 return await _generate_one(
                     llm,
@@ -878,12 +908,22 @@ async def generate_remotion_code(
                     payload=payload,
                     skill=skill,
                     style_guide=style_guide,
-                    error_feedback=str(exc),
+                    error_feedback=feedback,
                     instruction=str(revision.get("instruction") or ""),
                     current_code=str(revision.get("current_code") or ""),
                 )
-            except Exception as retry_exc:
-                raise RemotionPolicyError(str(retry_exc)) from retry_exc
+            except (RemotionPolicyError, LLMTruncatedError) as exc:
+                last_error = exc
+                if attempt == 2:
+                    break
+                feedback = _retry_feedback(exc, feedback)
+        if isinstance(last_error, RemotionPolicyError):
+            raise last_error
+        if isinstance(last_error, LLMTruncatedError):
+            raise RemotionError(
+                "模型输出持续超过 max_tokens（已重试 3 次）；请拆分或简化该镜头"
+            ) from last_error
+        raise RemotionError(str(last_error))
 
     def _input_hash(payload: dict) -> str:
         payload_for_hash = {
@@ -1299,12 +1339,11 @@ async def start_remotion_codegen(
     if episode.status not in {
         EpisodeStatus.READY,
         EpisodeStatus.PUBLISHED,
-        EpisodeStatus.QC,
         EpisodeStatus.ALIGNING,
         EpisodeStatus.RENDERING,
     }:
         raise RemotionConflict(
-            "episode must be ALIGNING/RENDERING/READY/QC/PUBLISHED before codegen"
+            "episode must be ALIGNING/RENDERING/READY/PUBLISHED before codegen"
         )
     shots = list(
         await session.scalars(select(Shot).where(Shot.episode_id == episode_id))

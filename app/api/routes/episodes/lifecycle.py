@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_session
 from app.models.core import Episode, EpisodeStatus
 from app.publish.package import build_package, load_package
-from app.qc.service import QcConflict, QcRequestError
 from app.render.service import RenderConflict, RenderRequestError
 from app.schemas.core import (
     EpisodeActionAccepted,
@@ -129,14 +128,12 @@ async def resume_episode_action(
     except (
         VoiceConflict,
         AlignConflict,
-        QcConflict,
         RenderConflict,
     ) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (
         VoiceRequestError,
         AlignRequestError,
-        QcRequestError,
         RenderRequestError,
     ) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -61,7 +61,6 @@ async def _queue_render(episode_id: str) -> None:
             if episode is not None and episode.status in {
                 EpisodeStatus.READY,
                 EpisodeStatus.PUBLISHED,
-                EpisodeStatus.QC,
             }:
                 await rerender_episode(session, episode_id)
             else:

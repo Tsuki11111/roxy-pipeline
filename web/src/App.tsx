@@ -64,7 +64,7 @@ export default function App() {
             AI 科普视频流水线
           </Typography.Text>
           <Typography.Title level={4} className="header-title">
-            脚本 · 分镜 · 配音 · 渲染 · 质检
+            脚本 · 分镜 · 配音 · 渲染
           </Typography.Title>
         </Header>
         <Content className="app-content">

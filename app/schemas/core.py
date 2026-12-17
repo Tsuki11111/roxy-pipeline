@@ -13,7 +13,6 @@ from app.models.core import (
     AssetType,
     EpisodeStatus,
     NodeStatus,
-    ReviewLevel,
 )
 from app.agents.storyboard.models import RhythmReport
 
@@ -75,7 +74,6 @@ class EpisodeRead(BaseModel):
     storyboard_meta: dict | None
     audio_path: str | None
     audio_meta: dict | None
-    qc_meta: dict | None
     output_meta: dict | None
     remotion_meta: dict | None = None
     version: int
@@ -284,28 +282,6 @@ class EpisodeAudioRead(BaseModel):
     lines: list[LineAudioRead]
 
 
-class ReviewRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: str
-    episode_id: str
-    check_item: str
-    level: ReviewLevel
-    detail: dict
-    evidence_path: str | None
-    resolved_by: str | None
-    resolved_at: datetime | None
-    created_at: datetime
-
-
-class QcReport(BaseModel):
-    episode_id: str
-    status: EpisodeStatus
-    health: str
-    meta: dict | None
-    reviews: list[ReviewRead]
-
-
 class ShotUpdate(BaseModel):
     card_type: str | None = None
     card_style: str | None = None
@@ -396,13 +372,6 @@ class AssetRead(BaseModel):
     created_at: datetime
 
 
-class AssetQcRead(BaseModel):
-    asset_id: str
-    passed: bool
-    issues: list
-    meta: dict
-
-
 class AssetUploadRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=200)
     data_base64: str
@@ -435,7 +404,6 @@ class AssetGenerateRequest(BaseModel):
     asset_type: Literal["background", "prop", "icon", "cover"] | None = None
     count: int = Field(default=1, ge=1, le=3)
     auto_approve: bool = False
-    check: bool | None = None
     force: bool = False
 
 
@@ -443,7 +411,6 @@ class EpisodeAssetGenerateRequest(BaseModel):
     asset_type: Literal["background", "prop", "icon", "cover"] | None = None
     count: int = Field(default=1, ge=1, le=3)
     auto_approve: bool = False
-    check: bool | None = None
     force: bool = False
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +20,6 @@ from app.models.core import (
     ScriptLine,
     Shot,
 )
-from app.qc.service import start_qc
 from app.render.service import start_render
 from app.workflow.state_machine import reopen_cancelled_episode
 
@@ -48,7 +48,7 @@ async def _infer_cancelled_stage(
             and Path(episode.output_path).is_file()
             and episode.render_spec
         ):
-            return EpisodeStatus.QC
+            return EpisodeStatus.READY
         if latest_key == "align.episode":
             return EpisodeStatus.ALIGNING
         return EpisodeStatus.RENDERING
@@ -81,18 +81,21 @@ async def _resume_cancelled(
 ) -> tuple[Episode, object]:
     target: EpisodeStatus | None = None
     if episode.cancelled_from:
-        try:
-            candidate = EpisodeStatus(episode.cancelled_from)
-        except ValueError:
-            candidate = None
-        if candidate in {
-            EpisodeStatus.STORYBOARDING,
-            EpisodeStatus.VOICING,
-            EpisodeStatus.ALIGNING,
-            EpisodeStatus.RENDERING,
-            EpisodeStatus.QC,
-        }:
-            target = candidate
+        if episode.cancelled_from == "QC":
+            target = EpisodeStatus.READY
+        else:
+            try:
+                candidate = EpisodeStatus(episode.cancelled_from)
+            except ValueError:
+                candidate = None
+            if candidate in {
+                EpisodeStatus.STORYBOARDING,
+                EpisodeStatus.VOICING,
+                EpisodeStatus.ALIGNING,
+                EpisodeStatus.RENDERING,
+                EpisodeStatus.READY,
+            }:
+                target = candidate
     if target is None:
         target = await _infer_cancelled_stage(session, episode)
     if target is None:
@@ -104,6 +107,12 @@ async def _resume_cancelled(
     failed = episode.health == "FAILED"
     await reopen_cancelled_episode(session, episode_id, target)
 
+    if target == EpisodeStatus.READY:
+        episode = await session.get(Episode, episode_id)
+        episode.current_node = None
+        episode.health = "OK"
+        await session.flush()
+        return episode, SimpleNamespace(node_key="episode.ready", id=episode.id)
     if target == EpisodeStatus.STORYBOARDING:
         return await start_storyboard(session, episode_id)
     if target == EpisodeStatus.VOICING:
@@ -124,7 +133,7 @@ async def _resume_cancelled(
                 session, episode_id, auto_render=True
             )
         return await start_render(session, episode_id)
-    return await start_qc(session, episode_id, retry=failed)
+    return await start_render(session, episode_id)
 
 
 async def resume_episode(
@@ -142,10 +151,6 @@ async def resume_episode(
         )
     if episode.status == EpisodeStatus.ALIGNING:
         return await start_align(
-            session, episode_id, retry=episode.health == "FAILED"
-        )
-    if episode.status == EpisodeStatus.QC:
-        return await start_qc(
             session, episode_id, retry=episode.health == "FAILED"
         )
     if episode.status == EpisodeStatus.RENDERING:
