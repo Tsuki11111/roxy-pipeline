@@ -1,22 +1,4 @@
-请根据下面的剧集上下文和镜头数据，生成 Remotion 镜头组件。
-
-$skill
-
-## 剧集上下文
-
-标题：$title
-主题：$topic
-文章摘要：$summary
-大纲：
-$outline
-
-## 镜头
-
-$shot_json
-
-## 可用资产
-
-$assets_json
+请根据下面的剧集上下文和镜头数据，生成 Remotion 镜头组件。你的系统提示中已包含完整 Skill 约束，这里不再重复。
 
 ## 网络图片（web_images，可选素材）
 
@@ -24,14 +6,6 @@ $assets_json
 - 如果 `web_images` 非空：优先把其中相关的网络图片真正用进画面，作为画面主体的实拍/参考图（用 `import {Img, staticFile} from 'remotion'` 的 `<Img src={staticFile("assets/...")} ... />` 展示，放在安全区内，加圆角/边框/轻微阴影融入当前风格，可配合轻微的推近或漂浮动画），不要完全忽略，也不要再手绘一个照片级假图替代它。
 - 网络图片和所有素材都只能通过 `staticFile` 引用，禁止使用外链 URL 或 `web_images` 之外的网络地址；不要用原生 `<img>` 直接加载远程地址。
 - 网络图片不能遮挡角色、卡片文字或压到 y 940–1080 字幕区；有角色时仍要遵守构图安全区。如果台词或修改说明要求不用图片，可以忽略 `web_images`。
-
-## 上一镜头结尾（用于衔接，可为空）
-
-$previous_tail
-
-## 校验错误（首次为空）
-
-$error_feedback
 
 ## 视觉连续性（同组镜头必读）
 
@@ -64,9 +38,37 @@ $error_feedback
 
 ## 视频风格硬规则
 
-- 画面配色、材质、背景、卡片皮肤、演示图形语言和动效气质严格按用户消息末尾的「当前视频风格指南」执行；该指南会覆盖默认的 Claude 暖纸视觉。
+- 画面配色、材质、背景、卡片皮肤、演示图形语言和动效气质严格按下方「当前视频风格指南」执行；该指南会覆盖默认的 Claude 暖纸视觉。
 - 背景由 `Stage` 自动渲染当前风格主题，不要传 `bg`/`floor`，不要自己铺满屏背景。
 - 卡片皮肤由 `PaperCard` 按当前风格自动换肤；只传 `variant`/`tone`/`transition` 等结构属性，不要用 `style` 覆盖背景/文字颜色。
 - 演示图形仍要内容准确：讲天空就画天空/光谱，讲 Agent 就画节点/流程；图形优先抽象示意，不要伪造照片级细节。
+
+## 剧集上下文
+
+标题：$title
+主题：$topic
+文章摘要：$summary
+大纲：
+$outline
+
+## 当前视频风格指南（必须严格遵守）
+
+$style_guide
+
+## 镜头
+
+$shot_json
+
+## 可用资产
+
+$assets_json
+
+## 上一镜头结尾（用于衔接，可为空）
+
+$previous_tail
+
+## 校验错误（首次为空）
+
+$error_feedback
 
 请只输出 JSON：{"schema_version":"1","component_name":"$component_name","code":"完整 TSX 文件内容","summary":"一句话说明"}。

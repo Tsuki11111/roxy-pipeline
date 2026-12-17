@@ -85,6 +85,27 @@ def extract_json(content: str) -> dict:
     return value
 
 
+def _cache_usage(usage: dict) -> tuple[object, object, str]:
+    hit = usage.get("prompt_cache_hit_tokens")
+    miss = usage.get("prompt_cache_miss_tokens")
+    if hit is None:
+        details = usage.get("prompt_tokens_details")
+        if isinstance(details, dict):
+            hit = details.get("cached_tokens")
+    hit_n = hit if isinstance(hit, (int, float)) else None
+    miss_n = miss if isinstance(miss, (int, float)) else None
+    rate = "n/a"
+    if hit_n is not None and miss_n is not None and (hit_n + miss_n) > 0:
+        rate = f"{hit_n / (hit_n + miss_n):.1%}"
+    elif (
+        hit_n is not None
+        and isinstance(usage.get("prompt_tokens"), (int, float))
+        and usage["prompt_tokens"] > 0
+    ):
+        rate = f"{hit_n / usage['prompt_tokens']:.1%}"
+    return hit, miss, rate
+
+
 def image_data_url(path: Path, max_side: int = 1280) -> str:
     with Image.open(path) as image:
         image = image.convert("RGB")
@@ -201,12 +222,17 @@ class DeepSeekClient:
                 continue
 
             usage = data.get("usage") or {}
+            hit, miss, hit_rate = _cache_usage(usage)
             logger.info(
-                "llm model=%s latency_ms=%d prompt_tokens=%s completion_tokens=%s",
+                "llm model=%s latency_ms=%d prompt_tokens=%s completion_tokens=%s "
+                "cache_hit_tokens=%s cache_miss_tokens=%s cache_hit_rate=%s",
                 self.model,
                 (time.perf_counter() - started) * 1000,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
+                hit,
+                miss,
+                hit_rate,
             )
             return result
 
@@ -301,13 +327,18 @@ class DeepSeekClient:
 
             usage = data.get("usage") or {}
             tool_usage = usage.get("server_tool_use") or {}
+            hit, miss, hit_rate = _cache_usage(usage)
             logger.info(
                 "llm-web-search model=%s latency_ms=%d prompt_tokens=%s "
-                "completion_tokens=%s tool_search=%s tool_image_search=%s",
+                "completion_tokens=%s cache_hit_tokens=%s cache_miss_tokens=%s "
+                "cache_hit_rate=%s tool_search=%s tool_image_search=%s",
                 self.model,
                 (time.perf_counter() - started) * 1000,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
+                hit,
+                miss,
+                hit_rate,
                 tool_usage.get("tool_search"),
                 tool_usage.get("tool_image_search"),
             )
@@ -406,14 +437,19 @@ class DeepSeekClient:
                 continue
 
             usage = data.get("usage") or {}
+            hit, miss, hit_rate = _cache_usage(usage)
             logger.info(
                 "llm-vision model=%s images=%d latency_ms=%d "
-                "prompt_tokens=%s completion_tokens=%s",
+                "prompt_tokens=%s completion_tokens=%s cache_hit_tokens=%s "
+                "cache_miss_tokens=%s cache_hit_rate=%s",
                 self.model,
                 len(image_paths),
                 (time.perf_counter() - started) * 1000,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
+                hit,
+                miss,
+                hit_rate,
             )
             return result
 

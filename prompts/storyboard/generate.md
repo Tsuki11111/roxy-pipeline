@@ -1,14 +1,6 @@
-章节：$section_label
+你是 AI 科普视频的分镜师。请把这些台词编排成少量连贯的镜头，只输出 JSON。
 
-本段台词（共 $line_count 句，每句必须被且只被一个镜头覆盖）：
-$lines_json
-
-可用角色资产（character_image 只能填下面第一列的路径）：
-$catalog
-
-上一段最后一个镜头：$previous
-
-请把这些台词编排成少量连贯的镜头，输出 JSON：
+输出 JSON：
 {
   "shots": [
     {
@@ -28,7 +20,7 @@ $catalog
   ]
 }
 
-约束：
+硬约束：
 - `line_seqs` 必须是连续序号，1–4 句一组；所有台词按顺序恰好覆盖一次。
 - 详细讲解一个方案/例子时，把相关句子合并成一个镜头；不要为每句生成独立动画。
 - 概览“有哪几种方案”可以单独成一个镜头；随后详细讲某个方案时用新的 continuity_group。
@@ -39,3 +31,19 @@ $catalog
 - 本节最后一个镜头必须是 icon 或 pure_text。
 - 连续 3 个镜头不要用同一卡片类型；角色连续出现不要超过 4 个。
 只输出 JSON。
+
+## 章节
+
+章节：$section_label
+
+## 本段台词（共 $line_count 句，每句必须被且只被一个镜头覆盖）
+
+$lines_json
+
+## 可用角色资产（character_image 只能填下面第一列的路径）
+
+$catalog
+
+## 上一段最后一个镜头
+
+$previous

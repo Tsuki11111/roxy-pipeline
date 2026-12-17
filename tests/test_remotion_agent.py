@@ -233,6 +233,39 @@ def test_check_continuity_accepts_dynamic_entity_marker():
     assert missing and "long" in missing
 
 
+def test_remotion_prompt_reuses_cached_prefix():
+    from app.agents.remotion.prompts import (
+        load_prompt,
+        load_skill,
+        load_style_guide,
+        load_system_prompt,
+    )
+
+    system = load_system_prompt()
+    style_guide = load_style_guide("claude-paper")
+    values = {
+        "title": "标题",
+        "topic": "主题",
+        "summary": "摘要",
+        "outline": "[]",
+        "shot_json": "{}",
+        "assets_json": "[]",
+        "previous_tail": "无",
+        "error_feedback": "无",
+        "component_name": "Shot_0001",
+        "style_guide": style_guide,
+    }
+    first = load_prompt("generate_shot.md", **values)
+    values["shot_json"] = '{"shot_id": "shot-2"}'
+    second = load_prompt("generate_shot.md", **values)
+
+    assert load_skill().strip() in system
+    assert "Remotion Shot Skill" not in first
+    assert load_skill().strip() not in first
+    assert first.split("## 镜头")[0] == second.split("## 镜头")[0]
+    assert style_guide in first.split("## 镜头")[0]
+
+
 def test_generate_one_rejects_caption():
     import asyncio
 
@@ -249,7 +282,6 @@ def test_generate_one_rejects_caption():
                 CaptionRemotionLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
-                skill="",
             )
         )
 
@@ -284,7 +316,6 @@ def test_generate_one_rejects_static_character():
                 StaticCharacterLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
-                skill="",
             )
         )
 
@@ -306,7 +337,6 @@ def test_generate_one_rejects_card_when_style_is_null():
                 WrongVariantLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
-                skill="",
             )
         )
 
@@ -328,7 +358,6 @@ def test_generate_one_rejects_wrong_card_style():
                 WrongVariantLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
-                skill="",
             )
         )
 
@@ -349,7 +378,6 @@ def test_generate_one_rejects_board():
                 BoardRemotionLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
-                skill="",
             )
         )
 
@@ -370,7 +398,6 @@ def test_generate_one_rejects_label():
                 LabelRemotionLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
-                skill="",
             )
         )
 
@@ -389,7 +416,6 @@ def test_generate_one_rejects_legacy_card():
                 CardRemotionLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
-                skill="",
             )
         )
 
@@ -499,7 +525,6 @@ async def test_generate_one_revision_includes_current_code_and_instruction():
             "outline": "[]",
         },
         payload=payload,
-        skill="",
         instruction="把右上角的星星移出卡片",
         current_code=CODE,
     )

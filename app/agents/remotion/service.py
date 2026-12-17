@@ -535,7 +535,6 @@ async def _generate_one(
     *,
     context: dict[str, Any],
     payload: dict[str, Any],
-    skill: str,
     style_guide: str = "",
     error_feedback: str = "",
     instruction: str = "",
@@ -543,7 +542,6 @@ async def _generate_one(
 ) -> ShotCodeOutput:
     prompt = load_prompt(
         "generate_shot.md",
-        skill=skill,
         title=context["title"],
         topic=context["topic"],
         summary=context["summary"],
@@ -553,12 +551,8 @@ async def _generate_one(
         previous_tail=payload["previous_tail"] or "无",
         error_feedback=error_feedback or "无",
         component_name=payload["component_name"],
+        style_guide=style_guide or "（未指定，按默认 Claude 暖纸风格）",
     )
-    if style_guide:
-        prompt = (
-            f"{prompt}\n\n## 当前视频风格指南（必须严格遵守）\n\n"
-            f"{style_guide}\n"
-        )
     if instruction:
         prompt = (
             f"{prompt}\n\n## 修改现有镜头\n"
@@ -868,7 +862,6 @@ async def generate_remotion_code(
 
     llm = build_llm()
     semaphore = asyncio.Semaphore(max(1, settings.remotion_codegen_concurrency))
-    skill = load_skill()
 
     def _retry_feedback(error: Exception, previous: str) -> str:
         message = str(error).strip() or error.__class__.__name__
@@ -906,7 +899,6 @@ async def generate_remotion_code(
                     llm,
                     context=context,
                     payload=payload,
-                    skill=skill,
                     style_guide=style_guide,
                     error_feedback=feedback,
                     instruction=str(revision.get("instruction") or ""),
@@ -947,94 +939,106 @@ async def generate_remotion_code(
         )
 
     searched_entries: dict[str, list[dict]] = {}
+    warmup_event = asyncio.Event()
 
-    async def generate_group(items: list[dict]):
+    async def generate_group(items: list[dict], *, warmup: bool = False):
         results: list[tuple[dict, object | None, str | None, str | None]] = []
         previous: dict | None = None
-        for index, payload in enumerate(items, start=1):
-            continuity = payload.get("continuity")
-            if continuity:
-                continuity["index"] = index
-                continuity["total"] = len(items)
-            if previous is not None:
-                payload["previous"] = previous
-            input_hash = _input_hash(payload)
-            payload["input_hash"] = input_hash
-            row = existing.get(payload["shot_id"])
-            item = timeline_by_id[payload["shot_id"]]
-            code_path = workdir / _code_path(item.shot.seq)
-            if (
-                row is not None
-                and row.status == "READY"
-                and row.input_hash == input_hash
-                and code_path.is_file()
-            ):
-                payload["skip"] = True
-                code = code_path.read_text(encoding="utf-8")
-                results.append((payload, None, None, code))
-                previous = {
-                    "shot_id": payload["shot_id"],
-                    "summary": "cached",
-                    "code": code[:6000],
-                }
-                continue
-            payload["skip"] = False
-            async with semaphore:
-                try:
-                    revision = payload.get("revision") or {}
-                    revision_instruction = str(revision.get("instruction") or "")
-                    has_existing = bool(payload.get("web_images"))
-                    should_search = settings.remotion_web_search_enabled and (
-                        not has_existing or bool(revision_instruction)
-                    )
-                    if should_search:
-                        try:
-                            entries = await search_web_images_for_shot(
-                                llm,
-                                context=context,
-                                payload=payload,
-                                workdir=workdir,
-                                max_images=settings.remotion_web_search_max_images,
-                                timeout_s=settings.remotion_web_search_timeout_s,
-                                instruction=revision_instruction,
-                                existing_images=(
-                                    web_index.get(payload["shot_id"])
-                                    if has_existing
-                                    else None
-                                ),
-                            )
-                        except Exception:
-                            logger.warning(
-                                "web image search failed shot=%s",
-                                payload["shot_id"],
-                                exc_info=True,
-                            )
-                            entries = []
-                        if entries:
-                            attach_web_images(payload, entries, replace=has_existing)
-                            searched_entries[payload["shot_id"]] = entries
-                            input_hash = _input_hash(payload)
-                            payload["input_hash"] = input_hash
-                    result = await _generate_with_retry(payload)
-                    if continuity and (
-                        continuity.get("index", 1) > 1 or payload.get("revision")
-                    ):
-                        issue = _check_continuity(result.code, payload)
-                        if issue:
-                            result = await _generate_with_retry(
-                                payload, error_feedback=issue
-                            )
-                            remaining = _check_continuity(result.code, payload)
-                            if remaining:
-                                raise RemotionPolicyError(remaining)
-                    results.append((payload, result, None, None))
+        waited = warmup
+        try:
+            for index, payload in enumerate(items, start=1):
+                continuity = payload.get("continuity")
+                if continuity:
+                    continuity["index"] = index
+                    continuity["total"] = len(items)
+                if previous is not None:
+                    payload["previous"] = previous
+                input_hash = _input_hash(payload)
+                payload["input_hash"] = input_hash
+                row = existing.get(payload["shot_id"])
+                item = timeline_by_id[payload["shot_id"]]
+                code_path = workdir / _code_path(item.shot.seq)
+                if (
+                    row is not None
+                    and row.status == "READY"
+                    and row.input_hash == input_hash
+                    and code_path.is_file()
+                ):
+                    payload["skip"] = True
+                    code = code_path.read_text(encoding="utf-8")
+                    results.append((payload, None, None, code))
                     previous = {
                         "shot_id": payload["shot_id"],
-                        "summary": result.summary,
-                        "code": result.code[:6000],
+                        "summary": "cached",
+                        "code": code[:6000],
                     }
-                except Exception as exc:
-                    results.append((payload, None, str(exc)[:2000], None))
+                    continue
+                payload["skip"] = False
+                if not waited:
+                    await warmup_event.wait()
+                    waited = True
+                async with semaphore:
+                    try:
+                        revision = payload.get("revision") or {}
+                        revision_instruction = str(revision.get("instruction") or "")
+                        has_existing = bool(payload.get("web_images"))
+                        should_search = settings.remotion_web_search_enabled and (
+                            not has_existing or bool(revision_instruction)
+                        )
+                        if should_search:
+                            try:
+                                entries = await search_web_images_for_shot(
+                                    llm,
+                                    context=context,
+                                    payload=payload,
+                                    workdir=workdir,
+                                    max_images=settings.remotion_web_search_max_images,
+                                    timeout_s=settings.remotion_web_search_timeout_s,
+                                    instruction=revision_instruction,
+                                    existing_images=(
+                                        web_index.get(payload["shot_id"])
+                                        if has_existing
+                                        else None
+                                    ),
+                                )
+                            except Exception:
+                                logger.warning(
+                                    "web image search failed shot=%s",
+                                    payload["shot_id"],
+                                    exc_info=True,
+                                )
+                                entries = []
+                            if entries:
+                                attach_web_images(payload, entries, replace=has_existing)
+                                searched_entries[payload["shot_id"]] = entries
+                                input_hash = _input_hash(payload)
+                                payload["input_hash"] = input_hash
+                        result = await _generate_with_retry(payload)
+                        if continuity and (
+                            continuity.get("index", 1) > 1 or payload.get("revision")
+                        ):
+                            issue = _check_continuity(result.code, payload)
+                            if issue:
+                                result = await _generate_with_retry(
+                                    payload, error_feedback=issue
+                                )
+                                remaining = _check_continuity(result.code, payload)
+                                if remaining:
+                                    raise RemotionPolicyError(remaining)
+                        results.append((payload, result, None, None))
+                        previous = {
+                            "shot_id": payload["shot_id"],
+                            "summary": result.summary,
+                            "code": result.code[:6000],
+                        }
+                    except Exception as exc:
+                        results.append((payload, None, str(exc)[:2000], None))
+                    finally:
+                        if warmup:
+                            warmup_event.set()
+        finally:
+            if warmup:
+                warmup_event.set()
         return results
 
     async def regenerate_payload(payload: dict):
@@ -1047,8 +1051,12 @@ async def generate_remotion_code(
     async def cancelled() -> bool:
         return bool(cancel_check and await cancel_check())
 
+    group_items = list(groups.values())
     gather_task = asyncio.gather(
-        *(generate_group(items) for items in groups.values())
+        *(
+            generate_group(items, warmup=(index == 0))
+            for index, items in enumerate(group_items)
+        )
     )
     watcher = (
         asyncio.create_task(_wait_cancel(episode_id, cancel_check))

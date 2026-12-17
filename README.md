@@ -410,6 +410,7 @@ Celery/Redis worker 已在快速开始中给出启动命令；Web 控制台见�
 
 - DeepSeek Base URL：`https://api.deepseek.com`
 - 火山方舟 Base URL：`https://ark.cn-beijing.volces.com/api/v3`
+- DeepSeek 提示词按「静态规则 → 单期上下文 → 风格指南 → 单镜头动态数据」组织以命中自动前缀缓存；Remotion Skill 只在系统提示注入一次，多分镜组并发生成前会先串行预热首个镜头；调用日志输出 `cache_hit_tokens` / `cache_miss_tokens` / `cache_hit_rate`。
 - 校验脚本：[scripts/tools/check_llm.py](scripts/tools/check_llm.py)；Key 只在本地 `.env`，不会提交。
 
 ## 文档

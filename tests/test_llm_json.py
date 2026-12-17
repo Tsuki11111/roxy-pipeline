@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from app.providers.llm import (
@@ -57,3 +59,44 @@ async def test_chat_json_raises_truncated_without_blind_retry(monkeypatch):
     with pytest.raises(LLMTruncatedError):
         await client.chat_json("system", "user", max_tokens=16384)
     assert calls == 1
+
+
+async def test_chat_json_logs_cache_usage(monkeypatch, caplog):
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "{}"}, "finish_reason": "stop"}
+                ],
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 20,
+                    "prompt_cache_hit_tokens": 64,
+                    "prompt_cache_miss_tokens": 36,
+                },
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr("app.providers.llm.httpx.AsyncClient", FakeAsyncClient)
+    client = DeepSeekClient(
+        api_key="test", base_url="http://example.invalid", model="deepseek-flash"
+    )
+    with caplog.at_level(logging.INFO, logger="app.providers.llm"):
+        assert await client.chat_json("system", "user") == {}
+    assert "cache_hit_tokens=64" in caplog.text
+    assert "cache_miss_tokens=36" in caplog.text
+    assert "cache_hit_rate=64.0%" in caplog.text
