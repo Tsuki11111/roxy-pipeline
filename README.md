@@ -15,6 +15,10 @@
 **定位**：个人自用、Windows 单机运行；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守[需求文档第 11 章](docs/AI科普视频Agent系统需求分析文档.md)。
 **当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索已跑通；质检模块已移除，渲染完成直接进入 READY，由用户自行质检；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 
+<p align="center">
+  <img src="docs/assets/showcase-promo.webp" alt="Roxy Pipeline 宣传图" width="100%" />
+</p>
+
 ---
 
 ## 技术栈
@@ -90,10 +94,6 @@ workflow       agent           media         asset         render
 | M5.2 成本与监控 | ⏳ token/TTS 成本报表、告警与运维面板 |
 
 ## 界面预览
-
-<p align="center">
-  <img src="docs/assets/showcase-promo.webp" alt="Roxy Pipeline 宣传图" width="100%" />
-</p>
 
 ### 视频期详情与成片预览
 
