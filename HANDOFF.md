@@ -26,8 +26,9 @@
 **M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产复用/持久化 + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ 真实音轨成片已跑通（2026-10-30）；质检模块已移除，成片由用户自行质检；按主题自动生成脚本已移除。**
 
 - **质检模块移除（2026-12-17，当前有效）**：按用户要求删除整个质检模块，由用户自行质检。删除 `app/qc/`（规则/抽帧/DeepSeek 多模态/service/tasks）、`app/api/routes/reviews.py`、`EpisodeStatus.QC`、`Review`/`ReviewLevel` 模型、`episode.qc_meta`、`review` 表、QC API（`actions/qc`、`actions/retry-qc`、`actions/skip-qc`、`GET /episodes/{id}/qc`、`GET /qc/evidence`、`GET /qc/report`、`POST /reviews/{id}/resolve`）、`qc.episode` Celery 路由与 `tmp/qc` 清理、前端质检 Tab/类型/文案/按钮；同时删除资产图片 AI 检查（`POST /assets/{id}/check`、`check_image_asset`、`ASSET_AGENT_AUTO_CHECK`、前端「检查」按钮与复选框）。状态机现在 `RENDERING → READY`（`READY → PUBLISHED`），渲染成功直接写 `READY`；`CANCELLED` 续跑对旧数据成片推断为 `READY`，旧 `cancelled_from="QC"` 也映射 `READY`。迁移 `h3c4d5e6f7a8_remove_qc_module.py` 已应用到本地库（`QC` 期转 `READY`，删 `review` 表与 `episode.qc_meta`）。后端 118 passed，`npm run build` 通过，服务已重启并验证 OpenAPI 无质检路由。
+- **Remotion 取消统一卡片设计（2026-12-17，当前有效）**：按用户要求移除统一卡片叠层，改为每种风格原生融入文字。删除 `infra/remotion/template/src/components/PaperCard.tsx`，模板 `StyleTheme.tsx` 只保留 `id/name/palette/stage` 供 `Stage` 换背景；`app/agents/remotion/service.py` 移除 `CARD_VARIANTS/TONES/TRANSITIONS/CARD_PATTERN`、`_card_style()`、payload `card_style` 与 variant/tone 校验，保留旧组件拦截并新增 `PaperCard` 拦截；`_check_layering` 只校验角色 zIndex ≤5，`_check_layout` 保留角色与图示/文字安全区。重写 `prompts/remotion/system.md`、`generate_shot.md`、`skills/remotion_shot/SKILL.md` 与 16 份 `prompts/remotion/styles/*.md`：每份指南改为「背景与文字」，定义本风格原生文字融入方式（暖纸墨字、纯色几何色块、贴纸、霓虹、HUD、玻璃薄板、像素对话框等），文字按需出现、与图形同层，不再套通用白色浮卡；`styles.py` 默认风格文案与 `web/src/pages/StyleTab.tsx` 同步去掉 PaperCard 描述；测试更新为 118 passed，`npm run build` 通过。提示词变化使 Remotion `prompt_hash` 变化，已有 READY 镜头保留、下次 codegen 会按新提示重生成；改动模板已重建 Remotion 镜像 `roxy-remotion:4.0.539`。
 - **DeepSeek 缓存命中率优化（2026-12-17，当前有效）**：`app/providers/llm.py` 的普通/联网/视觉调用日志增加 `cache_hit_tokens`、`cache_miss_tokens`、`cache_hit_rate`（读取 `usage.prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，兼容 `prompt_tokens_details.cached_tokens`）。Prompt 统一按「静态规则 → 单期上下文 → 风格指南 → 单镜头动态数据」排序，使稳定前缀命中自动上下文缓存：`prompts/remotion/generate_shot.md`、`prompts/storyboard/generate.md`、`prompts/asset/generate.md`、`prompts/script/article.md`、`prompts/remotion/web_images.md` 已重排。Remotion 用户提示去掉重复注入的 Skill（Skill 只在系统提示中注入一次，用户提示减少约 17KB）。Remotion 多分镜组并发生成前先串行执行第一个待生成镜头作为缓存预热，其余分组等首个 LLM 调用返回后再并发。提示词内容变化会改变 Remotion `prompt_hash`，已有 READY 镜头保留但下次 codegen 时会按新提示重生成。测试 120 passed。
-- **M8 多风格视频（2026-12-16，当前有效）**：脚本确认后详情页「风格」Tab 可从 16 种风格（Claude 暖纸默认风格 + 来自 `Vincentwei1021/mg-styles-15` 的 15 种 MIT 风格）多选；每个分镜组固定一种风格（`episode.style_ids` JSON 列表 + `episode.group_styles` JSON 映射；迁移 `f1a2b3c4d5e6`；无 `continuity_group` 的镜头单独成组），未显式指定的组按选择顺序循环分配。Remotion Root 按镜头包 `<StyleProvider styleId={...}>`，`Stage`/`PaperCard` 自动换肤；16 份风格指南在 `prompts/remotion/styles/*.md`（原仓库提示词已改写成 Remotion 沙箱可用约束），`prompt_hash()` 覆盖全部指南，`shot_render_hash` 包含每镜头 style id。接口：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`style_ids`）、`PUT /api/v1/episodes/{id}/style/group`（固定分镜组）；已有 Remotion 代码时只重生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。前端 16 张预览卡在 `web/public/styles/`（MG 缩略图来自 mg-styles-15 MIT，`claude-paper.svg` 自制，许可证见目录 README）。后端测试 110 passed，`npm run build` 通过，浏览器已验证多选、分组下拉、锁定与重生成确认弹窗；本地 SQLite 已应用新表结构。
+- **M8 多风格视频（2026-12-16，当前有效）**：脚本确认后详情页「风格」Tab 可从 16 种风格（Claude 暖纸默认风格 + 来自 `Vincentwei1021/mg-styles-15` 的 15 种 MIT 风格）多选；每个分镜组固定一种风格（`episode.style_ids` JSON 列表 + `episode.group_styles` JSON 映射；迁移 `f1a2b3c4d5e6`；无 `continuity_group` 的镜头单独成组），未显式指定的组按选择顺序循环分配。Remotion Root 按镜头包 `<StyleProvider styleId={...}>`，`Stage` 按风格切换背景（统一卡片组件已于 2026-12-17 移除，见上条）；16 份风格指南在 `prompts/remotion/styles/*.md`（原仓库提示词已改写成 Remotion 沙箱可用约束），`prompt_hash()` 覆盖全部指南，`shot_render_hash` 包含每镜头 style id。接口：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`style_ids`）、`PUT /api/v1/episodes/{id}/style/group`（固定分镜组）；已有 Remotion 代码时只重生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。前端 16 张预览卡在 `web/public/styles/`（MG 缩略图来自 mg-styles-15 MIT，`claude-paper.svg` 自制，许可证见目录 README）。后端测试 110 passed，`npm run build` 通过，浏览器已验证多选、分组下拉、锁定与重生成确认弹窗；本地 SQLite 已应用新表结构。
 - **渲染联网图片搜索（2026-12-16，当前有效）**：Remotion 生成每个镜头前，Python 先调用 `DeepSeekClient.chat_web_search_json`（Chat Completions + 服务端工具 `deepseek_web_search`）让 Agent 自主判断该镜头是否需要真实网络图片；需要时联网搜索并返回可直接下载的图片 URL 列表，宿主 Python 下载、校验（SSRF/大小/格式/分辨率）、规范化（长边 ≤1600px，JPG/PNG）后写入 `data/assets/web_image/`，入库为 `Asset(type=web_image, source=web_search, status=CANDIDATE, provider=deepseek_web_search, reference=来源页, meta.license/image_url)`；同时复制到 workdir `public/assets/<checksum>.<ext>` 并把 `web_images` 追加进镜头 payload 与 `assets`（`kind=web_image`）。Remotion Agent 只能用 `Img` + `staticFile("assets/...")` 使用，禁止外链；搜索/下载失败自动降级，不影响原有纯代码生成。已生成过网络图片的镜头在 workdir 写 `web_images.json` sidecar，下次运行恢复文件并可命中镜头缓存（不重复搜索）；修改说明会重新询问是否更换图片。配置：`REMOTION_WEB_SEARCH_ENABLED=true`、`REMOTION_WEB_SEARCH_MAX_IMAGES=2`、`REMOTION_WEB_SEARCH_TIMEOUT_S=180`。提示词 `prompts/remotion/web_images.md` + `generate_shot.md`/`system.md`/`SKILL.md` 已同步；真实 DeepSeek 搜索+下载已验证，测试见 `tests/test_remotion_web_images.py`。
 - **2026-11-01 运行时简化（当前有效）**：已移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署；默认 SQLite `data/db/roxy.db` + 单 Redis（Celery broker）+ 本地文件系统，FastAPI 托管 `web/dist`，TTS 为可选组件。Playwright 依赖、渲染器、模板、相关测试和 demo 也已移除，Remotion 是唯一渲染器。下文 2026-11-01 之前的历史条目里出现的 Postgres/RabbitMQ/MinIO/VM/Playwright 只作记录，不再是当前运行方式。
 - **2026-11-01 运行时简化（当前有效）**：已移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署；默认 SQLite `data/db/roxy.db` + 单 Redis（Celery broker）+ 本地文件系统，FastAPI 托管 `web/dist`，TTS 为可选组件。Playwright 依赖、渲染器、模板、相关测试和 demo 也已移除，Remotion 是唯一渲染器。下文 2026-11-01 之前的历史条目里出现的 Postgres/RabbitMQ/MinIO/VM/Playwright 只作记录，不再是当前运行方式。
@@ -108,11 +109,11 @@
 ### 2.1 立即
 
 1. **Remotion 整期验收**：用 11 镜头真实成片抽查字幕/标注对比度与角色出现率；单镜头不满意可在编辑器里只重新生成该镜头，再「用 Remotion 重渲染」。
-2. **多风格真实渲染抽检**：分别用 Claude 暖纸 / 扁平矢量 / HUD 各生成或重渲 1 个镜头，检查背景、卡片皮肤、对比度与角色层级。
-3. **渲染联网图片抽检**：用一期需要实拍/示意图的镜头跑 `generate-remotion`，检查 Agent 是否按需搜索、下载图片是否正确进入画面且不遮挡角色/卡片；在资产库确认 `web_image` 候选的来源链接、许可与水印后再用于发布。
+2. **多风格真实渲染抽检**：分别用 Claude 暖纸 / 扁平矢量 / HUD 各生成或重渲 1 个镜头，检查背景、文字按风格原生融入效果、对比度与角色层级。
+3. **渲染联网图片抽检**：用一期需要实拍/示意图的镜头跑 `generate-remotion`，检查 Agent 是否按需搜索、下载图片是否正确进入画面且不遮挡角色/文字/图示；在资产库确认 `web_image` 候选的来源链接、许可与水印后再用于发布。
 4. **进入 M5.2 成本与监控**：M5.1 已闭环局部修改/续跑/发布包；下一步补 token/TTS 成本报表、告警和运维面板。
 5. **M6 二阶段（可选）**：Remotion 代码在线编辑/候选对比、失败自动修复、按镜头类型路由模型、成本统计。
-6. **M3 P1 待补**：多模态分镜评审、物件/卡片同组位移。
+6. **M3 P1 待补**：多模态分镜评审、物件/文字同组位移。
 
 ### 2.2 待决事项
 
@@ -306,18 +307,18 @@ M1 计划新增的目录见架构方案附录 A：`app/`（api/workflow/agents/d
 - Remotion 为唯一渲染器；Playwright 已移除。Remotion 输出经 ffmpeg 统一为 1920×1080/25fps/H.264/yuv420p/CRF18，保证 `-c copy` 拼接。
 - Remotion 代码只存在于 `tmp/remotion/<episode_id>/`；`remotion_shot` 表记录 code_hash/status/input_hash。
 - 生成代码约束：单镜头 ≤7000 字符；浅底必须深字，白字必须有深色实底；有 `character` 必须出现 Roxy；不能用随机/时间/CSS 动画。
-- 布局约束：Remotion 不做关键词标签；画面文字用 `PaperCard`（variant：note/quote/index/letter/sticky/specimen；tone：cream/sand/peach/sage；transition：slide/zoom/flip/drop/reveal/push），皮肤由当前镜头的 `StyleProvider` 自动决定。Python 按镜头序号排期：约 1/3 镜头 `card_style=null` 做纯演示，其余给卡并指定样式/动效；切换位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°。
+- 布局与文字约束：Remotion 不做关键词标签；不再使用统一卡片组件或 `card_style` 排期，文字由生成代码按当前视频风格指南原生融入画面（风格原生材质/排版，与图形、背景同层），按需出现，纯演示镜头可不放文字。文字/图形切换位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°；风格指南另有节奏要求（如玻璃拟态慢节奏、包豪斯机械无弹跳）时从其规定。
 - 镜头分组：`shot_line` 关联 1–4 句连续台词，单镜 3–20 秒；详细讲解保持一个镜头，用 `<Sequence>` 演分子动画；章节台词 ≥4 句时至少一个多句镜头。
 - 视觉连续性：`continuity_group` + `scene`（setting/entities）同组共享；Remotion 同组按 seq 串行生成，后一镜 payload 带 `previous.code`，实体节点必须带 `data-entity="<id>"`，缺失重试一次后失败。
 - 镜头级 Agent 修改：编辑器「镜头属性」顶部有「让 Agent 修改这个镜头」输入框。提交 `POST /episodes/{id}/remotion/shots/{shot_id}/revise`（`instruction`）后，后端把当前 TSX + 修改说明交给 Remotion Agent 只重生成该镜头，校验通过后自动重渲染；其他镜头复用缓存。
 - 视频风格：`episode.style_ids` 是逗号语义的 JSON 字符串列表（多选，空列表回退 Claude 暖纸），`episode.group_styles` 是分镜组固定风格映射；分组 key 用 `continuity_group`，无分组的镜头 key 为 `shot:<shot_id>`。`PUT /style` 改风格列表、`PUT /style/group` 改单组；只把受影响分镜组的 `shot_ids` 传给 `start_remotion_codegen(auto_render=True)`，其余镜头靠 `input_hash` 缓存复用。风格指南在 `prompts/remotion/styles/`，修改任意指南会使 `prompt_hash` 变化并失效全部镜头。
 - 渲染联网图片：`app/agents/remotion/web_images.py` + `prompts/remotion/web_images.md`。每个镜头首次生成（或带修改说明重生成）时调用 DeepSeek `deepseek_web_search` 服务端工具；只接受直接图片 URL，宿主下载并规范化（长边 ≤1600px）后保存 `data/assets/web_image/<checksum16>.<ext>`，同时写入 workdir `public/assets/` 与 `web_images.json` sidecar；资产行 `type=web_image`、`source=web_search`、`status=CANDIDATE`，`reference` 存来源页面，`meta` 存 `image_url/source_url/site/license/description`。payload 增加 `web_images`（字段 `static_file/title/description/site/license/source_url`）并把图片追加进 `assets`（`kind=web_image`）；生成代码只能用 `Img` + `staticFile` 引用，禁止外链。搜索/下载失败只记 warning 并继续生成。缓存：`input_hash` 已包含注入后的 `web_images`/`assets`，命中缓存时从 sidecar 恢复图片文件，不重复联网搜索。开关 `REMOTION_WEB_SEARCH_ENABLED` / `REMOTION_WEB_SEARCH_MAX_IMAGES` / `REMOTION_WEB_SEARCH_TIMEOUT_S`。
-- 角色层级：`Stage` 使用 `isolation:isolate` 建立层叠上下文，`Character` 固定 `zIndex:-1`，所有 SVG/PaperCard/文字在其上方；渲染前会把 `infra/remotion/template/src/components` 同步到现有 workdir，`renderer_version=m6.5-black-subtitle` 使旧片段缓存失效。
+- 角色层级：`Stage` 使用 `isolation:isolate` 建立层叠上下文，`Character` 固定 `zIndex:-1`，所有 SVG/图形/文字在其上方；渲染前会把 `infra/remotion/template/src/components` 同步到现有 workdir，`renderer_version=m6.5-black-subtitle` 使旧片段缓存失效。
 - 角色动效：有 `character` 的镜头必须有入场（offsetX ±400–600、opacity 0→1、scale 0.94→1、rotate ±2°）、呼吸轻摆和至少一次手势/让位；生成检查会拒绝只有 `src/side/height` 的静态 `<Character>`。
 - 背景与字幕：`Stage` 按当前 `StyleProvider` 渲染风格背景（默认 Claude 暖纸：纸纹 + 底部浅阴影 + 手绘星；其余 15 种 MG 风格使用各自背景装饰），不再使用旧纸纹/木地板资产；`SubtitleTrack` 为深色半透明底 + 白字圆角字幕条。
 - 改动 `infra/remotion/template/` 后必须重建镜像 `roxy-remotion:4.0.539`，否则沙箱仍用旧组件。根目录 `.dockerignore` 只保留 `infra/remotion/template` 作为构建上下文，Dockerfile 的 apt 源使用阿里云镜像；否则会把 `data/output/tmp` 共十几 GB 送进 Docker，且 `deb.debian.org` 在国内容易卡死。
 - Remotion 字幕由 Root 里的 `SubtitleTrack` 统一叠加（bottom 40，深色半透明底 + 白字字幕条）；生成代码不画字幕，y 940–1080 的底部区留给字幕。
-- 画面长段文本由生成代码的 `PaperCard` 组件渲染（自动套用当前风格皮肤），Python 只负责底部字幕 `SubtitleTrack`。文本长度和分段由模型决定，优先直接用 `narration`/`card.text` 的长段。
+- 画面长段文本由生成代码直接按当前风格绘制（JSX/SVG 文字 + 该风格材质/排版），Python 只负责底部字幕 `SubtitleTrack`。文本长度和分段由模型决定，优先直接用 `narration`/`card.text` 的长段，不得扩写原文。
 - Docker 不可用或镜像缺失时 Remotion 生成失败，期次标记失败；`REMOTION_ONLY=true` 下不回退其他渲染器。
 
 ### 4.6 资产生产分工
@@ -327,7 +328,7 @@ M1 计划新增的目录见架构方案附录 A：`app/`（api/workflow/agents/d
 | 洛琪希等版权角色立绘 | 用户（ChatGPT/豆包/自绘） | 系统不调用 Seedream；pack 在 `character_packs/roxy/`，不提交公开仓库 |
 | 背景/舞台层 | Seedream | 纸纹、木纹台面、桌面 |
 | 演示物件 | Seedream | 终端/浏览器/气泡卡片外框、道具；只出无文字空壳 |
-| 含文字信息卡片 | HTML/CSS | 文字和版式由代码控制 |
+| 含文字画面 | React/Remotion 代码 | 文字和版式由生成代码按当前风格绘制 |
 | 图标 | SVG 优先；需要 AI 版时 Seedream 图标表 | 统一线条风格 |
 | 封面/片头片尾 | Seedream + 模板 | 复用背景，不每期重生成 |
 
@@ -399,7 +400,7 @@ Seedream 首版约 12–17 张：背景 3–4、演示物件 6–8、图标表 1
 - `Card` 同时接受流水线类型（`chat_bubble`/`pure_text`）和原型别名（`chat`/`pure`）；chat 气泡渲染 `body` 以支持 `lines`。
 - 部分镜头生成成功时 `remotion_meta.enabled` 必须保持 `false`，否则 Root 缺 Composition 会渲染失败。
 - 模型默认会写浅色字：必须在 Skill 里明确“浅底深字 / 白字必须有深色实底”，否则会出现 QC 报的文字不可读。
-- 旧 `Card` 是绝对定位、`zIndex=4` 的 820px 白块，模型把图表画到同一区域会被整块盖住。现已禁止 Remotion 使用 `TerminalCard`/`Card`/`Label`/`Caption`/`Board`，画面文字统一改用 `PaperCard`；Skill/Prompt 都写明“任何动画元素不得与文字卡重叠”。
+- 旧 `Card` 是绝对定位、`zIndex=4` 的 820px 白块，模型把图表画到同一区域会被整块盖住。现禁止 Remotion 使用 `TerminalCard`/`Card`/`Label`/`Caption`/`Board`；2026-12-17 起 `PaperCard` 与 `card_style` 排期也已移除，改为各风格原生文字融入，生成检查仍会拦截统一卡片组件。
 - 前端判断“已有 Remotion 代码”依赖 `EpisodeRead.remotion_meta`；该字段曾在 schema 中遗漏，导致风格切换不弹重生成确认框，现已补上。
 - 风格列表与分镜组改动在 READY 等状态会自动排队 `remotion.generate`；若 `current_node` 非空会 409。测试时不要拿用户的真实成片期做切换验证，可用临时期测完删除。
 - DeepSeek 联网工具（Chat Completions）：声明 `tools: [{"type":"deepseek_web_search"}]` 时 `response_format` 必须为 text（传 `json_object` 会 400），`temperature` 等参数被忽略，`tool_choice` 不能强制指定工具；所以 `chat_web_search_json` 不带 `response_format`，靠提示词约束 + `extract_json` 容错解析。服务端搜索工具本身不计费，只算 token。

@@ -93,23 +93,9 @@ _BOARD_RE = re.compile(r"from\s+['\"]\.\./components/Board['\"]|<Board\b")
 _TERMINAL_RE = re.compile(
     r"from\s+['\"]\.\./components/TerminalCard['\"]|<TerminalCard\b"
 )
-
-CARD_VARIANTS = ["note", "quote", "index", "letter", "sticky", "specimen"]
-CARD_TONES = ["cream", "sand", "peach", "sage"]
-CARD_TRANSITIONS = ["slide", "zoom", "flip", "drop", "reveal", "push"]
-# 约 1/3 的镜头做纯演示，不给卡片。
-CARD_PATTERN = [True, True, False, True, False]
-
-
-def _card_style(seq: int) -> dict[str, str] | None:
-    index = max(0, seq - 1)
-    if not CARD_PATTERN[index % len(CARD_PATTERN)]:
-        return None
-    return {
-        "variant": CARD_VARIANTS[index % len(CARD_VARIANTS)],
-        "tone": CARD_TONES[index % len(CARD_TONES)],
-        "transition": CARD_TRANSITIONS[index % len(CARD_TRANSITIONS)],
-    }
+_PAPER_CARD_RE = re.compile(
+    r"from\s+['\"]\.\./components/PaperCard['\"]|<PaperCard\b"
+)
 
 
 def _check_character_motion(code: str, payload: dict) -> None:
@@ -142,25 +128,13 @@ def _check_layering(code: str) -> None:
         for value in re.findall(r"zIndex=\{(-?\d+)\}", block):
             if int(value) > 5:
                 raise RemotionPolicyError(
-                    "角色 zIndex 不能超过 5；卡片必须盖在角色上方，"
-                    "否则会遮挡卡片文字。"
+                    "角色 zIndex 不能超过 5；文字与图示必须在角色上方，"
+                    "避免被角色遮挡。"
                 )
         for value in re.findall(r"zIndex\s*:\s*(-?\d+)", block):
             if int(value) > 5:
                 raise RemotionPolicyError(
-                    "角色 style.zIndex 不能超过 5；卡片必须盖在角色上方。"
-                )
-    card_blocks = re.findall(r"<PaperCard\b[\s\S]*?/>", code)
-    for block in card_blocks:
-        for value in re.findall(r"zIndex=\{(-?\d+)\}", block):
-            if int(value) < 8:
-                raise RemotionPolicyError(
-                    "PaperCard zIndex 不能低于 8；卡片必须盖在角色上方。"
-                )
-        for value in re.findall(r"zIndex\s*:\s*(-?\d+)", block):
-            if int(value) < 8:
-                raise RemotionPolicyError(
-                    "PaperCard style.zIndex 不能低于 8；卡片必须盖在角色上方。"
+                    "角色 style.zIndex 不能超过 5；文字与图示必须在角色上方。"
                 )
 
 
@@ -182,14 +156,14 @@ def _check_layout(code: str, payload: dict) -> None:
             return None
         right = x + width if width is not None else None
         if side == "left" and x < 840:
-            return f"内容 x={x} 进入角色区域；角色在左时所有卡片/图示必须 x ≥ 840"
+            return f"内容 x={x} 进入角色区域；角色在左时所有图示/文字必须 x ≥ 840"
         if side == "right" and right is not None and right > 1080:
             return (
                 f"内容右边界 {right} 进入角色区域；"
-                "角色在右时所有卡片/图示右边界必须 ≤ 1080"
+                "角色在右时所有图示/文字右边界必须 ≤ 1080"
             )
         if side == "right" and right is None and x > 1080:
-            return f"内容 x={x} 进入角色区域；角色在右时必须 x ≤ 1080"
+            return f"内容 x={x} 进入角色区域；角色在右时所有图示/文字必须 x ≤ 1080"
         if side == "center":
             overlaps = (
                 (right is not None and x < 1300 and right > 620)
@@ -198,17 +172,9 @@ def _check_layout(code: str, payload: dict) -> None:
             if overlaps:
                 return (
                     f"内容 x={x}–{right} 与中间角色重叠；"
-                    "角色居中时卡片/图示必须放在左侧 x ≤ 600 或右侧 x ≥ 1320"
+                    "角色居中时图示/文字必须放在左侧 x ≤ 600 或右侧 x ≥ 1320"
                 )
         return None
-
-    card_blocks = re.findall(r"<PaperCard\b([\s\S]*?)/>", code)
-    for attrs in card_blocks:
-        left = numeric(attrs, "left")
-        width = numeric(attrs, "width")
-        issue = violation(left if left is not None else 120, width or 1040)
-        if issue:
-            raise RemotionPolicyError(issue + "；角色与卡片不得有任何交集。")
 
     def inside_svg(position: int) -> bool:
         prefix = code[:position]
@@ -216,7 +182,7 @@ def _check_layout(code: str, payload: dict) -> None:
 
     for match in re.finditer(r"<([A-Z][A-Za-z0-9]*)\b([^>]*?)/?>", code):
         tag, attrs = match.group(1), match.group(2)
-        if tag in {"Character", "Stage", "Sequence", "PaperCard", "AbsoluteFill"}:
+        if tag in {"Character", "Stage", "Sequence", "AbsoluteFill"}:
             continue
         if inside_svg(match.start()):
             continue
@@ -225,7 +191,7 @@ def _check_layout(code: str, payload: dict) -> None:
             x = numeric(attrs, "left")
         issue = violation(x, numeric(attrs, "width"))
         if issue:
-            raise RemotionPolicyError(issue + "；角色与卡片不得有任何交集。")
+            raise RemotionPolicyError(issue + "；角色与图示/文字不得有任何交集。")
 
 
 def _check_continuity(code: str, payload: dict) -> str | None:
@@ -463,7 +429,6 @@ def _shot_payload(
             for chunk in item.chunks
         ],
         "previous_tail": previous_tail,
-        "card_style": _card_style(shot.seq),
         "continuity": continuity,
         "assets": assets,
     }
@@ -582,55 +547,31 @@ async def _generate_one(
     code = code.strip()
     if _CARD_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 Card 组件；画面文字统一改用 PaperCard（皮肤由当前视频风格自动决定）。"
+            "不要使用 Card 组件；旧卡片组件已移除，画面文字按当前视频风格指南直接设计并融入画面。"
         )
     if _CAPTION_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 Caption；画面文字统一改用 PaperCard（皮肤由当前视频风格自动决定）。"
+            "不要使用 Caption；画面文字按当前视频风格指南直接设计并融入画面。"
         )
     if _LABEL_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 Label 关键词标签；画面文字统一改用 PaperCard 长段纸卡。"
+            "不要使用 Label 关键词标签；画面文字按当前视频风格指南直接设计并融入画面。"
         )
     if _BOARD_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 Board 黑板卡；画面文字统一改用 PaperCard（皮肤由当前视频风格自动决定）。"
+            "不要使用 Board 黑板卡；画面文字按当前视频风格指南直接设计并融入画面。"
         )
     if _TERMINAL_RE.search(code):
         raise RemotionPolicyError(
-            "不要使用 TerminalCard；画面文字统一改用 PaperCard"
-            "（note/quote/index/letter/sticky/specimen，皮肤由当前视频风格自动决定）。"
+            "不要使用 TerminalCard；画面文字按当前视频风格指南直接设计并融入画面。"
+        )
+    if _PAPER_CARD_RE.search(code):
+        raise RemotionPolicyError(
+            "不要使用 PaperCard；统一卡片组件已移除，画面文字按当前视频风格指南直接设计并融入画面。"
         )
     _check_character_motion(code, payload)
     _check_layering(code)
     _check_layout(code, payload)
-    style = payload.get("card_style")
-    if style is None:
-        if "components/PaperCard" in code:
-            raise RemotionPolicyError(
-                "本镜头的 card_style 为 null：不要使用 PaperCard，"
-                "把这一镜做成纯图形/动画演示，不要放卡片。"
-            )
-        return result.model_copy(update={"code": code})
-    if "components/PaperCard" in code:
-        variants = re.findall(r"variant\s*=\s*['\"]([a-z]+)['\"]", code)
-        tones = re.findall(r"tone\s*=\s*['\"]([a-z]+)['\"]", code)
-        if not variants:
-            variants = ["note"]
-        if not tones:
-            tones = ["cream"]
-        required_variant = style.get("variant")
-        required_tone = style.get("tone")
-        if required_variant and required_variant not in variants:
-            raise RemotionPolicyError(
-                f"本镜头卡片必须使用 variant=\"{required_variant}\""
-                f"（可用：{', '.join(variants)}）；请按 card_style 实现。"
-            )
-        if required_tone and required_tone not in tones:
-            raise RemotionPolicyError(
-                f"本镜头卡片必须使用 tone=\"{required_tone}\""
-                f"（当前：{', '.join(tones)}）；请按 card_style 实现。"
-            )
     return result.model_copy(update={"code": code})
 
 
@@ -880,7 +821,7 @@ async def generate_remotion_code(
                 for token in ("进入角色区域", "与中间角色重叠", "右边界")
             ):
                 parts.append(
-                    "请调整布局：角色在左时所有卡片和图示组件必须整体放在 "
+                    "请调整布局：角色在左时所有图示和文字组件必须整体放在 "
                     "x ≥ 840 的安全区（建议统一 x=900 / left={900}，宽度 ≤ 900），"
                     "不要出现 x={0} 或 left={0}；角色在右时右边界 ≤ 1080；"
                     "角色居中时放在左侧 x ≤ 600 或右侧 x ≥ 1320。"

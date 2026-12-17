@@ -16,7 +16,7 @@ const PaperStage = ({children}: {children: React.ReactNode}) => (
       fontFamily: FONT_FAMILY,
       overflow: 'hidden',
       // 建立独立层叠上下文：角色 zIndex -1 只压在本层背景下方，
-      // 不会掉到舞台背景之后；所有图示/卡片保持在上方。
+      // 不会掉到舞台背景之后；所有图示/文字保持在上方。
       isolation: 'isolate',
     }}
   >
@@ -885,7 +885,7 @@ export const Stage = ({children}: Props) => {
         fontFamily: FONT_FAMILY,
         overflow: 'hidden',
         // 独立层叠上下文：风格背景在角色下方（zIndex -2 < -1），
-        // 卡片与图示保持在上方。
+        // 图示与文字保持在上方。
         isolation: 'isolate',
       }}
     >

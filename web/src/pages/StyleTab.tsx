@@ -207,7 +207,7 @@ export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
             type="info"
             showIcon
             message="尚未选择风格"
-            description="不选择时会继续使用项目原有的 Claude 暖纸风格（PaperCard 纸卡）。"
+            description="不选择时会继续使用项目原有的 Claude 暖纸风格（暖纸墨字与手写笔记感）。"
           />
         )}
       </Card>

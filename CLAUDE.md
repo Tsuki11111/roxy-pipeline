@@ -16,10 +16,10 @@
 
 ## 项目定位
 
-AI 科普视频自动生成 Agent 系统：文章导入 → AI 结构化脚本/润色 → 分镜 → 逐句 TTS/对齐 → HTML 卡片/逐帧渲染 → ffmpeg 拼接（成片由用户自行质检）。
+AI 科普视频自动生成 Agent 系统：文章导入 → AI 结构化脚本/润色 → 分镜 → 逐句 TTS/对齐 → Remotion 逐帧渲染 → ffmpeg 拼接（成片由用户自行质检）。
 
 - **个人自用项目**；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守需求文档第 11 章。
-- **当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ M8 多风格视频（16 种可选风格、分镜组固定风格）+ 渲染时 DeepSeek 联网图片搜索已跑通；**质检模块与资产 AI 图片检查已移除（2026-12-17），渲染完成直接进入 `READY`，由用户自行质检**；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
+- **当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ M8 多风格视频（16 种可选风格、分镜组固定风格）+ 渲染时 DeepSeek 联网图片搜索已跑通；**质检模块与资产 AI 图片检查已移除（2026-12-17），渲染完成直接进入 `READY`，由用户自行质检**；**Remotion 统一卡片组件已移除（2026-12-17），画面文字按当前视频风格指南原生融入画面**；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 - **GitHub**：<https://github.com/Tsuki11111/roxy-pipeline>（Public）。
 - **仓库不包含**：`.env`、洛琪希参考图/立绘、`tmp/`、私有 character pack。
 
@@ -69,7 +69,7 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 - Remotion 代码生成：`app/agents/remotion/` 用 DeepSeek `deepseek-flash`，每镜头一次调用，Prompt 在 `prompts/remotion/`，Skill 在 `app/agents/remotion/skills/remotion_shot/SKILL.md`。
 - 渲染联网图片：Remotion codegen 前由 `app/agents/remotion/web_images.py` 调用 DeepSeek 服务端工具 `deepseek_web_search`（Chat Completions，`response_format` 必须为 text，不能传 `json_object`）让 Agent 自主判断并搜索可下载的图片 URL；宿主 Python 负责下载（SSRF 校验、大小/格式/分辨率限制）、规范化到长边 ≤1600px，保存到 `data/assets/web_image/` 并入库为 `AssetType.WEB_IMAGE`（`source=web_search`、`status=CANDIDATE`、`reference=来源页`、`meta.license/image_url`），同时复制到 workdir `public/assets/` 和 `web_images.json` sidecar。镜头 payload 增加 `web_images` 与 `assets[kind=web_image]`，生成代码只能用 `Img` + `staticFile` 引用，禁止外链；搜索/下载失败自动降级。配置 `REMOTION_WEB_SEARCH_ENABLED` / `REMOTION_WEB_SEARCH_MAX_IMAGES` / `REMOTION_WEB_SEARCH_TIMEOUT_S`。网络图片为候选素材，发布前需人工确认许可/水印。
 - **TTS：本地 IndexTTS2 zero-shot 声音克隆**（Python 3.11 独立环境 + 常驻 HTTP 服务），不使用付费云 TTS；参考音固定为 `data/assets/voice/indextts2/reference.wav`。
-- **含文字的信息卡片必须用代码渲染（HTML 或 React/Remotion），不得用图像生成模型**。
+- **含文字的画面内容必须用代码渲染（React/Remotion），不得用图像生成模型**。
 - **脚本与配音统一为洛琪希单人口播**，不设旁白；`speaker` 字段仅为兼容旧数据保留，新导入统一写 `roxy`。脚本单句 ≤50 字，校验是硬闸口。
 - **时长由 AI 估算**：新建视频期不填目标时长；脚本生成后 AI 输出 `estimated_duration_s`，Python 用字符数兜底。润色必须保留事实、数字、例子和限定条件，不得为简洁删减。
 - **镜头分组**：一个镜头覆盖 1–4 句连续台词（`shot_line`），单镜 3–20 秒；详细讲解保持一个镜头，用子动画推进，不要每句生成一个动画。
@@ -80,29 +80,29 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 - **Remotion 是唯一渲染器**；Playwright 已移除，不再有回退路径。
 - **新期自动 codegen**：配音/对齐完成后 `start_auto_render` 先排队 `remotion.generate`（`REMOTION_AUTO_CODEGEN=true`），成功后自动进入渲染；codegen 失败或未全部 READY 时标记失败，不回退到其他渲染器。不要只在编辑器手动点生成。生成中可调用 `POST /actions/cancel-remotion` 取消，已就绪的旧代码保留。
 - **每镜头一个 Composition**：LLM 只生成 `src/shots/shot_<seq>.tsx`；Root、Composition ID、时长、尺寸、素材映射由 Python 生成，LLM 不得改。
-- **多风格皮肤**：Python 生成 Root 时为每个镜头包 `<StyleProvider styleId={...}>`（取自该镜头所属分镜组的固定风格）；`Stage`/`PaperCard` 通过 `useEpisodeStyle()` 自动换肤。16 份风格指南在 `prompts/remotion/styles/*.md`，生成代码按当前镜头的「当前视频风格指南」执行，不得用内联样式覆盖 `PaperCard` 皮肤。缓存键包含每镜头 style id，`prompt_hash` 包含全部风格指南。
+- **多风格与文字融入**：Python 生成 Root 时为每个镜头包 `<StyleProvider styleId={...}>`（取自该镜头所属分镜组的固定风格）；`Stage` 通过 `useEpisodeStyle()` 切换背景与基础色，不再有统一卡片组件（`PaperCard` 已删除）。16 份风格指南在 `prompts/remotion/styles/*.md`，每份定义本风格的原生文字融入方式（纸面墨字、几何色块、贴纸、霓虹、HUD、玻璃薄板等）；生成代码按当前镜头的「当前视频风格指南」直接绘制文字与图形，不能套跨风格通用白色浮卡。缓存键包含每镜头 style id，`prompt_hash` 包含全部风格指南。
 - **风格选择接口**：`GET /api/v1/styles`（16 种可选）；`GET /api/v1/episodes/{id}/style`（分镜组及生效风格）；`PUT /api/v1/episodes/{id}/style`（`{"style_ids": [...]}`，多选风格列表）；`PUT /api/v1/episodes/{id}/style/group`（`{"group_key": "...", "style_id": "..."}`，固定某分镜组风格）。脚本确认前 409；未显式指定的分组按风格列表顺序循环分配；已有 Remotion 代码时只重生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。
 - **镜头级 Agent 修改**：编辑器「镜头属性」提供修改说明输入框，`POST /episodes/{id}/remotion/shots/{shot_id}/revise` 把当前 TSX + 说明交给 Agent 只重生成该镜头，成功后自动重渲染。仍走同一套 Docker 校验、缓存键和 READY 闸口。
 - **视觉连续性**：分镜输出 `continuity_group` 与 `scene`（setting + entities）；同组共享背景和实体设定，codegen 按组串行，后一镜复用前一镜实体造型；实体节点必须带 `data-entity="<id>"`，缺失会重试并失败。
-- **角色层级**：`Stage` 用 `isolation:isolate` 建立独立层叠上下文；`Character` 固定 `zIndex:-1`，所有 SVG 图示、PaperCard 和文字都在角色上方。生成代码不得把 Character 包进动画/变换容器，角色 zIndex ≤5、PaperCard ≥8。
+- **角色层级**：`Stage` 用 `isolation:isolate` 建立独立层叠上下文；`Character` 固定 `zIndex:-1`，所有 SVG 图示/图形/文字都在角色上方。生成代码不得把 Character 包进动画/变换容器，角色 zIndex ≤5；文字/图示不得被角色或装饰遮挡。
 - 生成代码只能在 **Docker 沙箱**执行（`--network none --read-only --user 10001 --cpus 2 -m 3g --pids-limit 256`），禁止在宿主机直接 `npm run`。
 - 生成代码只写 `tmp/remotion/<episode_id>/`，不进主仓库；固定依赖宇宙（react/remotion/@remotion/*/模板组件），不得新增 npm 依赖、外链或 Node 内置模块。
 - 全部镜头代码 READY 才启用 Remotion；单镜头失败即失败，不切换渲染器。缓存键必须包含 renderer、Remotion 版本、镜像 digest、该镜头 code hash 和该镜头 style id；codegen 的 `input_hash` 同时包含注入后的 `web_images`/素材与风格元数据。
 - Remotion 输出必须经 ffmpeg 归一化为 1920×1080/25fps/H.264/yuv420p，帧数与时间线一致，保证 `-c copy` 拼接。
 - 生成质量约束：单镜头代码 ≤7000 字符/180 行；浅底深字、白字必须有深色实底；有 `character` 必须出现 Roxy；禁止随机/时间/CSS 动画。
-- 布局约束：Remotion 不做关键词标签；画面文字用 `PaperCard`（variant：note/quote/index/letter/sticky/specimen；tone：cream/sand/peach/sage；transition：slide/zoom/flip/drop/reveal/push，皮肤由当前风格自动决定）。Python 按镜头排期：约 1/3 镜头 `card_style=null` 做纯演示，其余给卡并指定样式/动效；切换位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°。
+- 布局与文字约束：Remotion 不做关键词标签；不再使用统一卡片组件或 `card_style` 排期，文字按当前视频风格指南原生融入画面（风格原生材质/排版，与图形、背景同一视觉层），按需出现，纯演示镜头可不放文字。文字/图形切换位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°（风格指南另有慢节奏要求时从其规定）。
 - 角色动效：有 `character` 的镜头必须有入场（offsetX ±400–600、opacity 0→1、scale 0.94→1、rotate ±2°）、呼吸轻摆和至少一次手势/让位；禁止只有 `src/side/height` 的静态 `<Character>`，生成服务会检查并重试。
 - 背景与字幕：`Stage` 按当前 `StyleProvider` 渲染对应风格背景（默认 Claude 暖纸：纸纹 + 底部浅阴影 + 手绘星；其余 15 种风格用各自背景装饰），不要再用旧纸纹/木地板资产；`SubtitleTrack` 保持深色半透明底 + 白字圆角字幕条。
 - 风格约束：按每个镜头所属分镜组的风格指南（`prompts/remotion/styles/<id>.md`）执行配色/材质/线条/图形/动效；同一分镜组内保持统一，不同分镜组可混用所选风格；除所选风格自身的标志性视觉外，禁止与内容无关的赛博霓虹、故障扫描线、机器人装饰。
 - 字幕：由 Python 生成 Root 时统一叠加 `SubtitleTrack`（句级 chunks、镜头内相对时间），生成代码不画字幕；字幕层变化要提升 `renderer_version` 失效镜头缓存。
-- 画面长段文本由生成代码的 `PaperCard` 组件渲染（自动套用当前风格皮肤），Python 只叠加底部字幕；文本长度和分段由模型决定，优先直接用 `narration`/`card.text` 的长段。`TerminalCard`/`Card`/`Label`/`Caption`/`Board` 禁止用于新镜头。
+- 画面长段文本由生成代码直接按当前风格绘制（JSX/SVG 文字 + 该风格的材质/排版），Python 只叠加底部字幕；文本长度和分段由模型决定，优先直接用 `narration`/`card.text` 的长段，不得扩写原文。`PaperCard`/`TerminalCard`/`Card`/`Label`/`Caption`/`Board` 禁止用于新镜头（生成服务会拦截）。
 - 改动 `infra/remotion/template/` 后必须重建镜像，否则沙箱仍用旧组件。
 - 许可：个人/非商业免费；商用需 Remotion 授权，本项目保持个人非商业。镜像 `roxy-remotion:4.0.539` 由 `infra/remotion/Dockerfile` 构建。
 
 ### 4. 密钥与素材
 
 - `.env` 已在 `.gitignore`；仓库只提交 `.env.example`。
-- **资产分工**：洛琪希等版权角色立绘由用户用 ChatGPT/豆包/自绘提供；背景、舞台层、演示物件由 Seedream 生成；含文字信息卡片用 HTML/React 渲染。
+- **资产分工**：洛琪希等版权角色立绘由用户用 ChatGPT/豆包/自绘提供；背景、舞台层、演示物件由 Seedream 生成；含文字画面用 React/Remotion 代码渲染。
 - **素材生成**：角色立绘由用户提供；背景/舞台/演示物件可通过 `scripts/tools/generate_seedream_image.py` 或 Asset Agent 按文稿生成候选，人工 approve 后复用。
 - `docs/assets/roxy_reference.webp` 已 gitignore，不随公开仓库分发。
 - `character_packs/*` 默认忽略，只允许 `character_packs/placeholder/`。

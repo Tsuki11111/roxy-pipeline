@@ -8,7 +8,7 @@
 | 关联文档 | [需求分析文档](AI科普视频Agent系统需求分析文档.md)；[架构决策记录](decisions-architecture.md) |
 | 已确认约束 | Windows 单机运行；LLM 国内为主；TTS 用本地 IndexTTS2（可选组件），不做付费云 TTS；`deepseek-flash` 文本主模型 + 火山方舟备选/图像；质检模块已移除，成片由用户自行检查 |
 | 推荐方案 | 方案 A：Python 模块化单体 + 进程级拆分 + Celery；AI 子图用 LangGraph |
-| 变更说明 | v1.25（2026-12-17）：删除质检模块（规则 + DeepSeek 多模态视频质检）、`EpisodeStatus.QC`、`review` 表与 `episode.qc_meta`、`qc.episode` 任务、QC API 与前端质检 Tab；同时删除资产 AI 图片检查（`POST /assets/{id}/check`、`ASSET_AGENT_AUTO_CHECK`）；渲染完成直接 `RENDERING → READY`，成片与素材由用户自行检查；v1.24：取消后的视频期可通过 `POST /actions/resume` 恢复取消前阶段并续跑（`episode.cancelled_from` 记录原状态，旧数据按产物推断）；v1.23：新增渲染时 DeepSeek 联网图片搜索、渲染缓存 key 纳入注入后的网络图片，新增资产类型 `web_image`；v1.22：AI 生成脚本后估算时长（取消用户预设时长）；镜头允许 1–4 句合并、3–20 秒；新增 `shot_line`、`continuity_group`/`scene` 与同组串行视觉连续性；v1.21：移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署，改为 SQLite + 单 Redis（Celery broker）+ 本地文件系统，前端由 FastAPI 托管；v1.20：Remotion 成为唯一生产渲染器（`REMOTION_ONLY=true`），Playwright 仅保留测试/历史；新期配音/对齐后自动 codegen 再渲染，codegen 失败不再回退；v1.19：新期在配音/对齐完成后自动触发 Remotion codegen 再渲染（`REMOTION_AUTO_CODEGEN`），失败回退 Playwright；脚本单句上限 25→50 字；v1.18：Remotion 卡片、背景、字幕统一改为 Claude 暖纸风格（`PaperCard` 六种纸卡 × 四种纸色，暖纸舞台，纸墨字幕），删除终端卡/旧卡片组件；v1.17：Remotion 卡片改为 `TerminalCard` 二次元终端/代码块（terminal/editor/hud/console/snippet/chat × navy/purple/mint/rose），Python 按镜头排期约 1/3 纯演示、其余指定样式与切换配方（slide/zoom/flip/drop/reveal/push）；v1.16：Remotion 改为长段 `Board` 板书卡 + `<Sequence>` 演示分段，卡片切换使用大幅位移/缩放/旋转；禁用 `Card`/`Label`/`Caption` 作为画面文字；v1.15：新增 M6 Remotion 逐镜头代码生成 Agent，Remotion 取代 Playwright 成为默认镜头渲染器（Playwright 保留回退），新增 Docker 沙箱、镜头级 code hash 与 `remotion_shot` 表；v1.14：编辑器新增独立贴图层、图片上传与 Seedream 生成（DeepSeek 写提示词）；v1.13：新增分镜时间线编辑器、成片视频流与视觉编辑重渲染接口，`PATCH /shots` 支持卡片文案与逐镜头背景；v1.12：默认改为句级对齐（`ALIGN_LEVEL=sentence`），字幕整句显示，字级 wav2vec2 对齐改为可选；v1.11：移除按主题生成脚本（`script_graph` / topic 模块 / confirm-topic / retry-script / regenerate-script），脚本唯一来源改为文章导入 + 可选润色；新增取消/删除期接口；v1.10：新增文稿生活化润色 Agent 与 Web 控制台；v1.9：新增半身反应镜头与角色滑入、输出时间戳目录与 MinIO 上传；v1.8：新增 Asset Agent（文本→无文字演示素材，reuse_key 复用，暂不引入 RAG）；v1.7：新增 M5.1 局部修改、镜头缓存、续跑与发布包；v1.6：新增 M4.3 规则 + DeepSeek 多模态质检与 review 报告；v1.5：新增 M4.2 字级强制对齐与字幕时间锚点；v1.4：TTS 改为本地 IndexTTS2 zero-shot（ADR-007）；v1.3：按实测调整模型路由（flash 主模型），新增 Seedream 素材生成与 HTML 卡片边界；v1.2：补充 LLM 账号约束；v1.1：补充 LangGraph；v1.0：初版 |
+| 变更说明 | v1.26（2026-12-17）：取消 Remotion 统一卡片设计（删除 `PaperCard` 组件、`card_style` 排期与校验、6 variant × 4 tone 皮肤），16 份风格指南改为各自原生文字融入规范；文字由生成代码按当前风格直接绘制，与图形/背景同层，不再使用独立卡片叠层；`StyleProvider` 保留背景换肤，`prompt_hash` 因提示词变化失效旧镜头；v1.25（2026-12-17）：删除质检模块（规则 + DeepSeek 多模态视频质检）、`EpisodeStatus.QC`、`review` 表与 `episode.qc_meta`、`qc.episode` 任务、QC API 与前端质检 Tab；同时删除资产 AI 图片检查（`POST /assets/{id}/check`、`ASSET_AGENT_AUTO_CHECK`）；渲染完成直接 `RENDERING → READY`，成片与素材由用户自行检查；v1.24：取消后的视频期可通过 `POST /actions/resume` 恢复取消前阶段并续跑（`episode.cancelled_from` 记录原状态，旧数据按产物推断）；v1.23：新增渲染时 DeepSeek 联网图片搜索、渲染缓存 key 纳入注入后的网络图片，新增资产类型 `web_image`；v1.22：AI 生成脚本后估算时长（取消用户预设时长）；镜头允许 1–4 句合并、3–20 秒；新增 `shot_line`、`continuity_group`/`scene` 与同组串行视觉连续性；v1.21：移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署，改为 SQLite + 单 Redis（Celery broker）+ 本地文件系统，前端由 FastAPI 托管；v1.20：Remotion 成为唯一生产渲染器（`REMOTION_ONLY=true`），Playwright 仅保留测试/历史；新期配音/对齐后自动 codegen 再渲染，codegen 失败不再回退；v1.19：新期在配音/对齐完成后自动触发 Remotion codegen 再渲染（`REMOTION_AUTO_CODEGEN`），失败回退 Playwright；脚本单句上限 25→50 字；v1.18：Remotion 卡片、背景、字幕统一改为 Claude 暖纸风格（`PaperCard` 六种纸卡 × 四种纸色，暖纸舞台，纸墨字幕），删除终端卡/旧卡片组件；v1.17：Remotion 卡片改为 `TerminalCard` 二次元终端/代码块（terminal/editor/hud/console/snippet/chat × navy/purple/mint/rose），Python 按镜头排期约 1/3 纯演示、其余指定样式与切换配方（slide/zoom/flip/drop/reveal/push）；v1.16：Remotion 改为长段 `Board` 板书卡 + `<Sequence>` 演示分段，卡片切换使用大幅位移/缩放/旋转；禁用 `Card`/`Label`/`Caption` 作为画面文字；v1.15：新增 M6 Remotion 逐镜头代码生成 Agent，Remotion 取代 Playwright 成为默认镜头渲染器（Playwright 保留回退），新增 Docker 沙箱、镜头级 code hash 与 `remotion_shot` 表；v1.14：编辑器新增独立贴图层、图片上传与 Seedream 生成（DeepSeek 写提示词）；v1.13：新增分镜时间线编辑器、成片视频流与视觉编辑重渲染接口，`PATCH /shots` 支持卡片文案与逐镜头背景；v1.12：默认改为句级对齐（`ALIGN_LEVEL=sentence`），字幕整句显示，字级 wav2vec2 对齐改为可选；v1.11：移除按主题生成脚本（`script_graph` / topic 模块 / confirm-topic / retry-script / regenerate-script），脚本唯一来源改为文章导入 + 可选润色；新增取消/删除期接口；v1.10：新增文稿生活化润色 Agent 与 Web 控制台；v1.9：新增半身反应镜头与角色滑入、输出时间戳目录与 MinIO 上传；v1.8：新增 Asset Agent（文本→无文字演示素材，reuse_key 复用，暂不引入 RAG）；v1.7：新增 M5.1 局部修改、镜头缓存、续跑与发布包；v1.6：新增 M4.3 规则 + DeepSeek 多模态质检与 review 报告；v1.5：新增 M4.2 字级强制对齐与字幕时间锚点；v1.4：TTS 改为本地 IndexTTS2 zero-shot（ADR-007）；v1.3：按实测调整模型路由（flash 主模型），新增 Seedream 素材生成与 HTML 卡片边界；v1.2：补充 LLM 账号约束；v1.1：补充 LangGraph；v1.0：初版 |
 
 > 本文档回答“用什么做、怎么拆、怎么部署、接口长什么样”。需求编号（F-xx / N-xx / A-xx）沿用需求分析文档，不重复展开。
 
@@ -26,7 +26,7 @@
 | 架构形态 | 模块化单体 + 进程级拆分 | 一套代码库，按进程拆成 api / workflow / agent / media / render，先不付微服务成本 |
 | 工作流 | SQLite 状态机 + Celery | 需求的状态机、断点续跑、局部重跑用“数据库状态 + 幂等节点 + 内容寻址缓存”即可；Temporal 作为规模化备选 |
 | AI 子图编排 | LangGraph + MemorySaver | 分镜的循环、条件分支和局部中断用图表达；本地进程内 checkpoint，脚本导入/润色是单次结构化调用 |
-| 素材生成 | 火山方舟 Seedream（可替换） | 原创角色/背景/装饰用 AI 生成候选，人工筛选后固定资产化；含文字卡片仍用 HTML |
+| 素材生成 | 火山方舟 Seedream（可替换） | 原创角色/背景/装饰用 AI 生成候选，人工筛选后固定资产化；含文字画面仍用 React/Remotion 代码渲染 |
 | 渲染 | Remotion（每镜头 LLM 生成 TSX，Docker 沙箱）+ ffmpeg | 唯一渲染器；Playwright 已移除 |
 | 存储 | SQLite + 本地文件系统 | 元数据进 SQLite，大文件写 `data/assets` 和 `output/`；没有对象存储 |
 | 前端 | React + Vite + Ant Design | 内部运营/审片后台，表格、表单、编辑器密集，AntD 最省事 |
@@ -667,13 +667,14 @@ templates/
 
 **角色定位：** 角色层支持 `anchor_x`（画布宽度比例，定位角色中心）、`anchor_y`（px，距画布底边）和 `scale`；未设置时沿用 `position` 预设。动态动作、场景资产和半身图用锚点精确定位，避免按脚底统一缩放导致悬空或裁切。
 
-### 10.2 信息卡片渲染
+### 10.2 画面文字渲染（2026-12-17 取消统一卡片）
 
-- Remotion 镜头使用 `PaperCard`（文字由 React 渲染，仍保证 100% 准确）。
-- 卡片按 2 倍像素密度渲染，再缩放到舞台中的目标尺寸，保证文字边缘清晰。
-- 卡片内文字设硬上限和自动缩放：先按字号阶梯缩小，低于最小字号仍溢出则判定失败，交回分镜/QC。
-- 卡片模板必须内置 DOM 检测钩子：`scrollWidth/scrollHeight` 超过容器即溢出，`getBoundingClientRect()` 用于裁切检测。
-- 禁用外部字体和网络资源；字体文件随模板一起版本化。
+- Remotion 镜头中的文字由生成代码直接以 JSX/SVG 渲染（文字仍保证 100% 准确，不得用图像生成模型生成含文字画面）；**不再提供 `PaperCard` 等统一卡片组件，也没有 `card_style` 排期**。
+- 16 份风格指南各自定义原生文字融入方式（纸面墨字与手绘下划线、纯色几何色块大字、贴纸标签、霓虹/镀铬字、HUD 线框、磨砂玻璃薄板、像素对话框等）；文字与图形、背景处于同一视觉层，共享该风格的配色、材质、字体气质和动效。
+- 文字按需出现：纯图形/角色演示镜头可以不放文字；需要文字时优先使用 `narration`/`card.text` 长段，20–90 字可拆 2–4 行，超过 90 字用多个 `<Sequence>` 分阶段显示，不得扩写原文。输入的 `card` 仅作内容/语气提示。
+- 浅底深字、深底亮字；复杂背景上用当前风格自己的描边/底衬/遮罩保证对比度；文字/图示避开角色安全区和底部 y 940–1080 字幕区，不得被角色或装饰遮挡。
+- 切换动效至少 3 种轮换（横向冲入/缩放冲击/翻转/坠落回弹/揭示/上推），位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°；风格指南另有节奏要求时从其规定。
+- 禁用外部字体和网络资源；所有动画由 `useCurrentFrame`/`interpolate`/`spring` 计算。
 
 ### 10.3 镜头渲染：确定性逐帧
 
@@ -735,7 +736,7 @@ M6 起，镜头画面只由 Remotion 渲染（`REMOTION_ONLY=true`）；Playwrig
 
 - 16 种可选风格：项目原有 Claude 暖纸 + 来自 `Vincentwei1021/mg-styles-15` 的 15 种 MG 风格（MIT）；注册表在 `app/agents/remotion/styles.py`，每风格的生成指南在 `prompts/remotion/styles/<id>.md`，已改写为适配本项目 Remotion 沙箱的约束（禁用外链/额外依赖/非确定性动画）。
 - 脚本确认后用户可在详情页「风格」Tab 多选风格；`episode.style_ids` 保存选择列表，`episode.group_styles` 保存分镜组固定风格（`continuity_group`；无分组的镜头 key 为 `shot:<shot_id>`）。同一分镜组的所有镜头共用一种风格；未显式指定的组按风格列表顺序循环分配；列表为空回退 Claude 暖纸。
-- Python 生成 `Root.tsx` 时为每个镜头包 `<StyleProvider styleId={...}>`，`Stage`/`PaperCard` 通过 `useEpisodeStyle()` 自动换肤；payload 带当前镜头风格元数据，prompt 末尾追加对应风格指南。
+- Python 生成 `Root.tsx` 时为每个镜头包 `<StyleProvider styleId={...}>`，`Stage` 通过 `useEpisodeStyle()` 切换风格背景/基础色；payload 带当前镜头风格元数据，prompt 末尾追加对应风格指南。`PaperCard` 已删除，文字按风格指南原生融入画面。
 - `RemotionShotMeta` 记录 `style_ids`/`group_styles`（生效映射）；`RemotionShotSpec.style_id` 进入 `shot_render_hash`；`prompt_hash()` 覆盖 `prompts/remotion/styles/*.md`。
 - 风格列表或分镜组风格变更时：脚本确认前 409；有运行中节点 409；已有 Remotion 代码时只把受影响分镜组的 `shot_ids` 投递给 `start_remotion_codegen(auto_render=True)`，其余镜头靠 `input_hash` 复用缓存；未进入可 codegen 状态时把 `remotion_meta` 标记 stale。
 - 接口：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`style_ids`）、`PUT /api/v1/episodes/{id}/style/group`（`group_key` + `style_id`）。
@@ -757,13 +758,13 @@ M6 起，镜头画面只由 Remotion 渲染（`REMOTION_ONLY=true`）；Playwrig
 
 - 单镜头代码 ≤7000 字符/180 行，避免 `max_tokens` 截断。
 - 浅色背景必须深色字；白字只能放在 alpha ≥0.75 的深色实底上。
-- Remotion 不做关键词标签；画面文字用 `PaperCard`（6 variant × 4 tone），皮肤由当前镜头 `StyleProvider` 自动决定；Python 按镜头排期约 1/3 纯演示、其余指定 variant/tone/transition；切换配方 slide/zoom/flip/drop/reveal/push 轮换。
+- Remotion 不做关键词标签；不使用统一卡片组件或 `card_style` 排期，文字由生成代码按当前视频风格指南原生融入画面（每份风格指南定义自己的字体/材质/排版方式），按需出现，纯演示镜头可不放文字。
 - 背景由 `Stage` 按当前风格（`StyleProvider`）统一渲染：默认 Claude 暖纸含纸纹 + 底部浅阴影 + 手绘星，其余 15 种风格渲染各自背景装饰；字幕由 `SubtitleTrack` 渲染深色半透明底、白字、圆角字幕条。
 - 角色必须有动效：入场冲入（offsetX ±400–600、opacity/scale/rotate）、呼吸轻摆、至少一次手势/让位；静态 `<Character>` 会被生成检查拒绝。
-- 卡片切换用大幅运动：位移 ≥240px、缩放 0.72–0.82→1、旋转 ±4°–8°，spring 允许过冲；文本卡与演示段错开 3–8 帧。
+- 文字/图形切换用大幅运动：位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°，spring 允许过冲；文字与演示段错开 3–8 帧，风格指南另有节奏要求时从其规定。
 - 配色/材质/线条/图形/动效按每个镜头所属分镜组的风格指南执行；同组内保持一致，不同分组可混用所选风格；除所选风格自身的标志性视觉外，禁止与内容无关的赛博霓虹/故障/机器人装饰。
 - 字幕由 Python 生成 `Root.tsx` 时统一叠加 `SubtitleTrack`：句级 chunks 转为镜头内相对时间，深色半透明底 + 白字字幕条；生成代码不画字幕。
-- 画面长段文本由生成代码的 `PaperCard` 组件渲染，Python 只加载底部字幕；文本长度和分段由模型决定，优先直接用 `narration`/`card.text` 的长段。
+- 画面长段文本由生成代码直接按当前风格绘制（JSX/SVG 文字 + 风格原生材质/排版），Python 只加载底部字幕；文本长度和分段由模型决定，优先直接用 `narration`/`card.text` 的长段，不得扩写原文。
 - 输入有 `character` 时必须出现 Roxy。
 - 输入有 `web_images` 时优先用 `Img` + `staticFile` 把相关网络图片作为画面主体，仍要遵守风格指南、构图安全区和字幕区；禁止外链 URL。
 - 禁止随机、时间、CSS 动画与外部资源，保证确定性。
@@ -1138,7 +1139,7 @@ class TTSProvider(Protocol):
 **用途边界：**
 
 - 生成角色立绘（表情/姿势候选）、背景（纸纹、木纹台面）、装饰元素。
-- 含文字的信息卡片仍用 HTML 模板渲染；图像生成只产出美术层，不产出带文字的画面。
+- 含文字的画面仍用 React/Remotion 代码渲染；图像生成只产出美术层，不产出带文字的画面。
 - 生成结果先进入候选区，人工筛选/修图后入库；入库后作为固定资产，不每期重新生成。
 - **复用优先**：生成前先按 `reuse_key` 查 `asset` 表；命中 APPROVED 资产直接复用，不调用图像 API。背景/物件复制到 `data/assets`（VM 为 `/data/assets`），角色包在原目录索引。
 - 渲染时联网搜索到的图片不属于 Seedream 生成流程，单独以 `type=web_image`、`source=web_search`、`status=CANDIDATE` 入库到 `data/assets/web_image/`，记录来源页与许可信息，供人工审核。
@@ -1192,8 +1193,8 @@ reuse_key → 查 asset 表
 |---|---|---|
 | 洛琪希等版权角色立绘 | 用户（ChatGPT / 豆包 / 自绘） | 系统不调用 Seedream 生成版权角色；本地 pack，gitignored |
 | 背景 / 舞台层 | Seedream | 纸纹、木纹台面、桌面；固定后复用 |
-| 演示物件 | Seedream | 终端/浏览器/气泡卡片的外框、道具、装饰；只出无文字空壳 |
-| 含文字信息卡片 | HTML/CSS | 文字、版式、断行由代码控制 |
+| 演示物件 | Seedream | 演示道具、装饰、无文字空壳；只出无文字素材 |
+| 含文字画面 | React/Remotion 代码 | 文字、版式、断行与风格原生融入由生成代码控制 |
 | 图标 | SVG 优先；需要 AI 版时 Seedream 图标表 | 统一线条风格 |
 | 封面 / 片头片尾 | Seedream + 模板 | 可复用背景，不每期重生成 |
 

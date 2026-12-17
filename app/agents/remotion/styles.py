@@ -26,9 +26,9 @@ DEFAULT_STYLE = StyleSpec(
     name="Claude 暖纸",
     name_en="Claude Paper",
     tagline="暖纸墨字、陶土点缀的手写笔记感",
-    description="项目原有默认风格：暖纸底、墨字、陶土与鼠尾草点缀，PaperCard 纸卡。",
+    description="项目原有默认风格：暖纸底、墨字、陶土与鼠尾草点缀的手写笔记感。",
     palette=["#f3eee3", "#23201b", "#bf5b3b", "#77856f"],
-    highlights=["暖纸底", "纸卡", "手写星"],
+    highlights=["暖纸底", "墨字笔记", "手写星"],
     preview="/styles/claude-paper.svg",
     public=True,
 )

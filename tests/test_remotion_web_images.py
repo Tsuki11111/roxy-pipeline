@@ -302,7 +302,6 @@ class WebSearchRemotionLLM:
             "import {Img, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';\n"
             "import {Stage} from '../components/Stage';\n"
             "import {Character} from '../components/Character';\n"
-            "import {PaperCard} from '../components/PaperCard';\n"
             "export const Shot_0001 = () => {\n"
             "  const frame = useCurrentFrame();\n"
             "  const {fps} = useVideoConfig();\n"
@@ -315,8 +314,11 @@ class WebSearchRemotionLLM:
             f'      <Img src={{staticFile("{static_file}")}} '
             "style={{position: 'absolute', left: 900, top: 140, width: 760, "
             "height: 500, objectFit: 'cover', borderRadius: 18}} />\n"
-            '      <PaperCard variant="note" tone="cream" left={900} top={680} '
-            'width={760} text="牛顿让太阳光穿过三棱镜" opacity={enter} />\n'
+            '      <div style={{position: \'absolute\', left: 900, top: 680, width: 760, '
+            "color: '#23201b', fontSize: 48, opacity: enter, "
+            "transform: `translateY(${(1 - enter) * -120}px)`}}>\n"
+            '        牛顿让太阳光穿过三棱镜\n'
+            "      </div>\n"
             "    </Stage>\n"
             "  );\n"
             "};\n"

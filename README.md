@@ -60,13 +60,13 @@ workflow       agent           media         asset         render
 重试/补偿   分镜              音频装配      素材候选      + ffmpeg
 ```
 
-流水线：**文章导入 → AI 脚本/润色 → 分镜 → TTS → 对齐 → 卡片 → 镜头 → 拼接 → 发布包**。
+流水线：**文章导入 → AI 脚本/润色 → 分镜 → TTS → 对齐 → Remotion 逐镜头渲染 → 拼接 → 发布包**。
 
 **四条边界：**
 
 1. `episode.status` 是业务事实来源；LangGraph checkpoint 只是图运行状态。
 2. 媒体任务（TTS、Chromium、ffmpeg）不进 LangGraph；由状态机 + Celery 调度。
-3. 含文字的信息卡片必须用 HTML 渲染；Seedream 只做背景/舞台/演示物件。
+3. 含文字的画面内容必须用 React/Remotion 代码渲染；Seedream 只做背景/舞台/演示物件。
 4. 镜头是缓存和并行的最小单位；局部改一句只重跑受影响的镜头和拼接。
 
 ## 当前进度
@@ -89,7 +89,7 @@ workflow       agent           media         asset         render
 | M5.1 局部修改/续跑/发布包 | ✅ 单句修订、镜头缓存、通用续跑、stale reconciler、本地发布包、时间戳输出目录 |
 | Web 控制台 | ✅ 总览、视频期流程动作、脚本/分镜/音频/发布包、资产生成与审批、分镜时间线编辑器 |
 | M6 Remotion 代码生成 Agent | ✅ 每镜头 DeepSeek 生成自由 TSX + Docker 沙箱校验/渲染 + 镜头级缓存；Playwright 已移除 |
-| M8 视频风格 | ✅ 脚本确认后可选 16 种风格（Claude 暖纸 + mg-styles-15 的 15 种 MIT 风格）；风格列表多选、分镜组固定风格、按组局部重生成 |
+| M8 视频风格 | ✅ 脚本确认后可选 16 种风格（Claude 暖纸 + mg-styles-15 的 15 种 MIT 风格）；风格列表多选、分镜组固定风格、按组局部重生成；已取消统一卡片设计，文字按各风格原生融入画面 |
 | 渲染联网图片 | ✅ Remotion 生成前由镜头 Agent 自主调用 DeepSeek `deepseek_web_search` 搜索并下载网络图片，规范化后入库 `web_image`，通过 `staticFile` 渲染进镜头；搜索失败自动降级 |
 | M5.2 成本与监控 | ⏳ token/TTS 成本报表、告警与运维面板 |
 
@@ -337,7 +337,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 编辑器「Remotion 渲染」卡片点「生成 Remotion 代码」，或 `POST /api/v1/episodes/{id}/actions/generate-remotion`。
 - 每个镜头单独调用一次 DeepSeek，生成自由 TSX；Python 负责 `Root.tsx`、时长、素材映射和 Composition 注册。
 - 分镜可为镜头指定 `continuity_group` 与 `scene`（setting + entities）；同组共享背景和实体设定，codegen 按组串行，后一镜复用前一镜实体造型，实体节点必须带 `data-entity` 标记。
-- 角色由 `Stage` 自动放到背景层，所有 SVG 图示、PaperCard 和文字始终在角色上方；角色不能遮挡卡片/图示文字。
+- 角色由 `Stage` 自动放到背景层，所有 SVG 图示、图形和文字始终在角色上方；角色不能遮挡图示/文字。
 - 代码在 Docker 沙箱里 `tsc` + `remotion compositions` 校验，失败自动带编译错误重试一次。
 - 全部镜头 READY 后 `remotion_meta.enabled=true`，后续 `POST /actions/rerender` 自动走 Remotion；新期在配音/对齐完成后会**自动排队 Remotion codegen 再渲染**（`REMOTION_AUTO_CODEGEN=true`），失败或未全部 READY 时标记失败、不渲染（不再有 Playwright 回退）。
 - 生成过程中可在编辑器点「取消生成」，或调用 `POST /api/v1/episodes/{id}/actions/cancel-remotion`；已就绪的旧代码会保留。
@@ -351,7 +351,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 脚本确认后，详情页「风格」Tab 可从 16 种风格中多选：默认 **Claude 暖纸** + 来自 [Vincentwei1021/mg-styles-15](https://github.com/Vincentwei1021/mg-styles-15) 的 15 种 MG 风格（MIT，含扁平矢量、线条动画、等轴 2.5D、3D 渲染质感、逐帧手绘·线条沸腾、拼贴剪贴、液态流动、形变动画、几何包豪斯、复古合成波、极光玻璃拟态、综艺花字、粗描边贴纸科普、像素风、赛博 HUD）。
 - 每个分镜组固定一种风格；未单独指定的分组按所选风格顺序循环分配。同一分镜组的所有镜头共用该风格，不同分镜组可混用多种风格；风格只影响 Remotion 画面，不改脚本、分镜和配音。
 - 相关 API：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`{"style_ids": [...]}`）、`PUT /api/v1/episodes/{id}/style/group`（`{"group_key": "...", "style_id": "..."}`）。
-- 风格指南在 `prompts/remotion/styles/*.md`；Python 生成 Root 时按镜头包 `<StyleProvider styleId={...}>`，`Stage`/`PaperCard` 自动换肤。切换风格列表或分镜组风格时只重新生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。
+- 风格指南在 `prompts/remotion/styles/*.md`；Python 生成 Root 时按镜头包 `<StyleProvider styleId={...}>`，`Stage` 自动切换风格背景。不再有统一卡片组件（`PaperCard` 已移除），文字由生成代码按当前风格指南原生融入画面（纸面墨字、几何色块、贴纸、霓虹、HUD、玻璃薄板等），不再是叠在画面上的独立卡片图层。切换风格列表或分镜组风格时只重新生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。
 - 风格预览图在 `web/public/styles/`：15 张 MG 缩略图来自 mg-styles-15（许可证与署名见该目录 `README.md` / `LICENSE-mg-styles-15.txt`），`claude-paper.svg` 为自制预览。
 
 构建沙箱镜像（仓库根目录）：
@@ -364,8 +364,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/build_remotion.p
 - Docker 必须可用；镜像 tag 与 `REMOTION_IMAGE` 一致（默认 `roxy-remotion:4.0.539`）。
 - 沙箱无网络、只读根文件系统、非 root、限制 CPU/内存/PID；生成代码只写 `tmp/remotion/<episode_id>/`，不进仓库。
 - 运行容器带 `--init`、内存/swap 上限和限容 tmpfs；超时会主动删除容器，启动脚本会清理已退出的沙箱容器。
-- 生成代码受 Skill 约束：单镜头 ≤7000 字符/180 行；画面文字用 `PaperCard`（6 种版式、4 种纸色，皮肤随当前风格自动变化），约 1/3 镜头纯演示不放卡；切换配方在 slide/zoom/flip/drop/reveal/push 中轮换，位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°。
-- 背景与字幕：`Stage` 按镜头所属分镜组的 `StyleProvider` 渲染对应风格背景（默认 Claude 暖纸：纸纹 + 底部浅阴影 + 手绘星）；字幕始终为深色半透明底、白字圆角字幕条。
+- 生成代码受 Skill 约束：单镜头 ≤7000 字符/180 行；不使用统一卡片组件，文字按当前风格指南原生融入画面、按需出现（纯演示镜头可不放文字）；`PaperCard`/`Card`/`Board`/`Label`/`Caption`/`TerminalCard` 会被生成检查拦截；文字/图形切换方式至少 3 种轮换，位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°（风格指南另有慢节奏要求时从其规定）。
+- 背景与字幕：`Stage` 按镜头所属分镜组的 `StyleProvider` 渲染对应风格背景（默认 Claude 暖纸：纸纹 + 底部浅阴影 + 手绘星）；字幕始终为深色半透明底、白字圆角字幕条，生成代码不画字幕。
 - 有角色的镜头必须有动效：从屏幕外冲入、呼吸轻摆、至少一次手势/让位；静态 `<Character>` 会被生成检查拦下。
 - 风格指南：每个镜头只按所属分镜组的风格指南（`prompts/remotion/styles/<id>.md`）配色/材质/线条/图形/动效；同组保持一致、跨组可混用；除所选风格自身的标志性视觉外，禁止与主题无关的赛博霓虹/故障/机器人装饰。
 - 字幕由 Python 生成 Root 时统一叠加 `SubtitleTrack`，按句级时间轴显示；生成代码不画字幕。

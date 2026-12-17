@@ -129,7 +129,12 @@ async def test_list_styles_includes_15_mg_styles_and_claude_default(client):
 
 def test_every_style_guide_exists():
     for style in list_styles():
-        assert load_style_guide(style.id).strip()
+        guide = load_style_guide(style.id).strip()
+        assert guide
+        assert "背景与文字" in guide
+        assert "PaperCard" not in guide
+        assert "card_style" not in guide
+        assert "不套统一卡片组件" in guide
     assert load_style_guide("claude-paper").strip()
 
 
@@ -285,34 +290,39 @@ class StyleAwareLLM:
         self.users.append(user)
         name = re.findall(r'"component_name":\s*"(Shot_\d+)"', user)[-1]
         seq = int(name.split("_")[1])
-        variant = "note" if seq == 1 else "quote"
-        tone = "cream" if seq == 1 else "sand"
         code = f"""import {{spring, useCurrentFrame, useVideoConfig}} from 'remotion';
 import {{Character}} from '../components/Character';
-import {{PaperCard}} from '../components/PaperCard';
 
 export const {name} = () => {{
   const frame = useCurrentFrame();
   const {{fps}} = useVideoConfig();
   const enter = spring({{frame, fps, config: {{damping: 14, stiffness: 110}}}});
+  const idle = Math.sin(frame / 18) * 6;
   return (
     <>
       <Character
         src="assets/character.png"
         side="left"
-        offsetX={{(1 - enter) * 420}}
-        opacity={{enter}}
+        offsetX={{(1 - enter) * -420 + idle}}
+        opacity={{Math.min(1, enter * 1.5)}}
         scale={{0.94 + enter * 0.06}}
+        rotate={{(1 - enter) * -2}}
       />
-      <PaperCard
-        variant="{variant}"
-        tone="{tone}"
-        left={{900}}
-        top={{160}}
-        width={{820}}
-        text="风格测试"
-        opacity={{enter}}
-      />
+      <div
+        style={{{{
+          position: 'absolute',
+          left: 900,
+          top: 160,
+          width: 820,
+          fontSize: 64,
+          lineHeight: 1.5,
+          color: '#151433',
+          opacity: enter,
+          transform: `translateY(${{(1 - enter) * -140}}px)`,
+        }}}}
+      >
+        风格测试
+      </div>
     </>
   );
 }};
@@ -321,7 +331,7 @@ export const {name} = () => {{
             "schema_version": "1",
             "component_name": name,
             "code": code,
-            "summary": f"{variant} shot",
+            "summary": f"style shot {seq}",
         }
 
 

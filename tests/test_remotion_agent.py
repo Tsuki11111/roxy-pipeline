@@ -156,7 +156,7 @@ class BoardRemotionLLM:
         }
 
 
-class WrongVariantLLM:
+class PaperCardLLM:
     async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
         return {
             "schema_version": "1",
@@ -166,11 +166,11 @@ class WrongVariantLLM:
                 "export const Shot_0001 = () => "
                 "<PaperCard variant=\"note\" tone=\"cream\" text=\"蓝光\" />;\n"
             ),
-            "summary": "wrong style",
+            "summary": "uses removed paper card",
         }
 
 
-def test_check_layering_rejects_character_above_card():
+def test_check_layering_rejects_character_above_content():
     with pytest.raises(RemotionPolicyError):
         _check_layering('<Character src="x" zIndex={20} />')
     with pytest.raises(RemotionPolicyError):
@@ -178,31 +178,23 @@ def test_check_layering_rejects_character_above_card():
     _check_layering('<Character src="x" zIndex={3} />')
 
 
-def test_check_layering_requires_card_above_character():
-    _check_layering('<PaperCard text="x" zIndex={8} />')
-    with pytest.raises(RemotionPolicyError):
-        _check_layering('<PaperCard text="x" zIndex={4} />')
-    with pytest.raises(RemotionPolicyError):
-        _check_layering('<PaperCard text="x" style={{zIndex: 2}} />')
-
-
-def test_check_layout_forbids_character_card_overlap():
+def test_check_layout_forbids_character_content_overlap():
     left = {"character": {"position": "left"}}
     with pytest.raises(RemotionPolicyError):
-        _check_layout('<PaperCard left={600} width={790} />', left)
-    _check_layout('<PaperCard left={900} width={790} />', left)
+        _check_layout('<InfoPanel left={600} width={790} />', left)
+    _check_layout('<InfoPanel left={900} width={790} />', left)
     with pytest.raises(RemotionPolicyError):
         _check_layout('<DimPanel x={560} />', left)
 
     right = {"character": {"position": "right"}}
     with pytest.raises(RemotionPolicyError):
-        _check_layout('<PaperCard left={600} width={790} />', right)
-    _check_layout('<PaperCard left={200} width={790} />', right)
+        _check_layout('<InfoPanel left={600} width={790} />', right)
+    _check_layout('<InfoPanel left={200} width={790} />', right)
 
     center = {"character": {"position": "center"}}
     with pytest.raises(RemotionPolicyError):
-        _check_layout('<PaperCard left={800} width={600} />', center)
-    _check_layout('<PaperCard left={200} width={300} />', center)
+        _check_layout('<InfoPanel left={800} width={600} />', center)
+    _check_layout('<InfoPanel left={200} width={300} />', center)
 
     svg_scene = (
         '<svg style={{position: "absolute", left: 920}}>'
@@ -264,6 +256,10 @@ def test_remotion_prompt_reuses_cached_prefix():
     assert load_skill().strip() not in first
     assert first.split("## 镜头")[0] == second.split("## 镜头")[0]
     assert style_guide in first.split("## 镜头")[0]
+    assert "card_style" not in system
+    assert "card_style" not in first
+    assert "背景与文字" in style_guide
+    assert "PaperCard" not in style_guide
 
 
 def test_generate_one_rejects_caption():
@@ -308,7 +304,6 @@ def test_generate_one_rejects_static_character():
         "assets": [],
         "previous_tail": "",
         "character": {"static_file": "assets/x.png", "position": "left"},
-        "card_style": None,
     }
     with pytest.raises(RemotionPolicyError):
         asyncio.run(
@@ -320,7 +315,7 @@ def test_generate_one_rejects_static_character():
         )
 
 
-def test_generate_one_rejects_card_when_style_is_null():
+def test_generate_one_rejects_paper_card():
     import asyncio
 
     payload = {
@@ -329,33 +324,11 @@ def test_generate_one_rejects_card_when_style_is_null():
         "previous_tail": "",
         "narration": "蓝光波长短，容易被散射到四面八方。",
         "card": {"text": "蓝光波长短"},
-        "card_style": None,
     }
     with pytest.raises(RemotionPolicyError):
         asyncio.run(
             _generate_one(
-                WrongVariantLLM(),
-                context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
-                payload=payload,
-            )
-        )
-
-
-def test_generate_one_rejects_wrong_card_style():
-    import asyncio
-
-    payload = {
-        "component_name": "Shot_0001",
-        "assets": [],
-        "previous_tail": "",
-        "narration": "蓝光波长短，容易被散射到四面八方。",
-        "card": {"text": "蓝光波长短"},
-        "card_style": {"variant": "quote", "tone": "sand", "transition": "zoom"},
-    }
-    with pytest.raises(RemotionPolicyError):
-        asyncio.run(
-            _generate_one(
-                WrongVariantLLM(),
+                PaperCardLLM(),
                 context={"title": "t", "topic": "t", "summary": "", "outline": "[]"},
                 payload=payload,
             )
@@ -514,7 +487,6 @@ async def test_generate_one_revision_includes_current_code_and_instruction():
         "component_name": "Shot_0001",
         "assets": [],
         "previous_tail": "",
-        "card_style": None,
     }
     result = await _generate_one(
         llm,
@@ -525,11 +497,11 @@ async def test_generate_one_revision_includes_current_code_and_instruction():
             "outline": "[]",
         },
         payload=payload,
-        instruction="把右上角的星星移出卡片",
+        instruction="把右上角的星星移出文字区域",
         current_code=CODE,
     )
     assert result.code == CODE.strip()
-    assert "把右上角的星星移出卡片" in llm.user
+    assert "把右上角的星星移出文字区域" in llm.user
     assert "当前 TSX" in llm.user
     assert "Shot_0001" in llm.user
 
