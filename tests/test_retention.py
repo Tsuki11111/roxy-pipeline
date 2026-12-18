@@ -46,11 +46,18 @@ async def test_cleanup_temp_dirs_removes_old_orphans(
         root.mkdir(parents=True)
         target = root / name
         target.mkdir()
-        (target / "artifact.bin").write_bytes(b"old")
+        artifact = target / "artifact.bin"
+        artifact.write_bytes(b"old")
         old = (datetime.now(timezone.utc) - timedelta(days=10)).timestamp()
+        os.utime(artifact, (old, old))
         os.utime(target, (old, old))
     young = renders / "young-episode"
     young.mkdir()
+    stale_mtime = remotion / "stale-mtime-fresh-file"
+    stale_mtime.mkdir()
+    (stale_mtime / "shot.tsx").write_text("fresh", encoding="utf-8")
+    old = (datetime.now(timezone.utc) - timedelta(days=60)).timestamp()
+    os.utime(stale_mtime, (old, old))
 
     monkeypatch.setattr(settings, "remotion_work_root", str(remotion))
     monkeypatch.setattr(settings, "render_dir", str(renders))
@@ -63,3 +70,4 @@ async def test_cleanup_temp_dirs_removes_old_orphans(
     assert "remotion:old-episode" in result["deleted"]
     assert "renders:old-episode" in result["deleted"]
     assert young.is_dir()
+    assert stale_mtime.is_dir()

@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 from datetime import datetime, timezone
@@ -29,6 +30,11 @@ from app.agents.remotion.prompts import (
     load_style_guide,
     load_system_prompt,
     prompt_hash,
+)
+from app.agents.remotion.progress import (
+    increment_codegen_progress,
+    set_codegen_phase,
+    start_codegen_progress,
 )
 from app.agents.remotion.styles import (
     DEFAULT_STYLE_ID,
@@ -59,6 +65,7 @@ from app.models.core import (
     Shot,
 )
 from app.providers.llm import LLMTruncatedError, build_llm
+from app.providers.llm_metrics import llm_episode_scope
 from app.render.service import _char_timings_from_audio
 from app.render.timeline import build_timeline
 from app.storage.paths import PROJECT_ROOT
@@ -321,13 +328,32 @@ def _asset_map(workdir: Path, spec) -> tuple[dict[str, str], dict[str, str]]:
     return mapped, checksums
 
 
+def _prune_stale_template_files(workdir: Path) -> None:
+    for relative in ("scripts", "src/components"):
+        source_dir = TEMPLATE_DIR / relative
+        target_dir = workdir / relative
+        if not target_dir.is_dir():
+            continue
+        expected = {
+            path.relative_to(TEMPLATE_DIR)
+            for path in source_dir.rglob("*")
+            if path.is_file()
+        }
+        for path in target_dir.rglob("*"):
+            if path.is_file() and path.relative_to(workdir) not in expected:
+                path.unlink()
+
+
 def _prepare_workdir(episode_id: str) -> Path:
     workdir = docker.workdir_for(episode_id)
     workdir.mkdir(parents=True, exist_ok=True)
+    _prune_stale_template_files(workdir)
     shutil.copytree(TEMPLATE_DIR, workdir, dirs_exist_ok=True)
     (workdir / "public" / "assets").mkdir(parents=True, exist_ok=True)
     (workdir / "out").mkdir(parents=True, exist_ok=True)
     (workdir / "src" / "shots").mkdir(parents=True, exist_ok=True)
+    # copytree 会把模板目录的旧 mtime 复制到工作目录，导致清理任务误判为过期
+    os.utime(workdir, None)
     return workdir
 
 
@@ -633,7 +659,11 @@ def _write_root(
     subtitles_by_shot: dict[str, list[dict]],
     shot_style_ids: dict[str, str],
 ) -> None:
-    ready = [row for row in rows if (workdir / row.code_path).is_file()]
+    ready = [
+        row
+        for row in rows
+        if row.status != "FAILED" and (workdir / row.code_path).is_file()
+    ]
     (workdir / "src" / "Root.tsx").write_text(
         _root_source(
             ready, shot_by_id, frame_counts, spec, subtitles_by_shot, shot_style_ids
@@ -801,7 +831,12 @@ async def generate_remotion_code(
         group_key = continuity.get("group") or f"shot:{payload['shot_id']}"
         groups.setdefault(str(group_key), []).append(payload)
 
+    await start_codegen_progress(episode_id, len(payloads))
     llm = build_llm()
+    if hasattr(llm, "thinking_enabled"):
+        llm.thinking_enabled = bool(settings.remotion_thinking_enabled)
+    if hasattr(llm, "reasoning_effort"):
+        llm.reasoning_effort = settings.remotion_reasoning_effort or None
     semaphore = asyncio.Semaphore(max(1, settings.remotion_codegen_concurrency))
 
     def _retry_feedback(error: Exception, previous: str) -> str:
@@ -836,15 +871,16 @@ async def generate_remotion_code(
         last_error: Exception | None = None
         for attempt in range(3):
             try:
-                return await _generate_one(
-                    llm,
-                    context=context,
-                    payload=payload,
-                    style_guide=style_guide,
-                    error_feedback=feedback,
-                    instruction=str(revision.get("instruction") or ""),
-                    current_code=str(revision.get("current_code") or ""),
-                )
+                with llm_episode_scope(episode_id):
+                    return await _generate_one(
+                        llm,
+                        context=context,
+                        payload=payload,
+                        style_guide=style_guide,
+                        error_feedback=feedback,
+                        instruction=str(revision.get("instruction") or ""),
+                        current_code=str(revision.get("current_code") or ""),
+                    )
             except (RemotionPolicyError, LLMTruncatedError) as exc:
                 last_error = exc
                 if attempt == 2:
@@ -908,6 +944,7 @@ async def generate_remotion_code(
                     payload["skip"] = True
                     code = code_path.read_text(encoding="utf-8")
                     results.append((payload, None, None, code))
+                    await increment_codegen_progress(episode_id, skipped=True)
                     previous = {
                         "shot_id": payload["shot_id"],
                         "summary": "cached",
@@ -928,20 +965,21 @@ async def generate_remotion_code(
                         )
                         if should_search:
                             try:
-                                entries = await search_web_images_for_shot(
-                                    llm,
-                                    context=context,
-                                    payload=payload,
-                                    workdir=workdir,
-                                    max_images=settings.remotion_web_search_max_images,
-                                    timeout_s=settings.remotion_web_search_timeout_s,
-                                    instruction=revision_instruction,
-                                    existing_images=(
-                                        web_index.get(payload["shot_id"])
-                                        if has_existing
-                                        else None
-                                    ),
-                                )
+                                with llm_episode_scope(episode_id):
+                                    entries = await search_web_images_for_shot(
+                                        llm,
+                                        context=context,
+                                        payload=payload,
+                                        workdir=workdir,
+                                        max_images=settings.remotion_web_search_max_images,
+                                        timeout_s=settings.remotion_web_search_timeout_s,
+                                        instruction=revision_instruction,
+                                        existing_images=(
+                                            web_index.get(payload["shot_id"])
+                                            if has_existing
+                                            else None
+                                        ),
+                                    )
                             except Exception:
                                 logger.warning(
                                     "web image search failed shot=%s",
@@ -967,6 +1005,7 @@ async def generate_remotion_code(
                                 if remaining:
                                     raise RemotionPolicyError(remaining)
                         results.append((payload, result, None, None))
+                        await increment_codegen_progress(episode_id)
                         previous = {
                             "shot_id": payload["shot_id"],
                             "summary": result.summary,
@@ -974,6 +1013,7 @@ async def generate_remotion_code(
                         }
                     except Exception as exc:
                         results.append((payload, None, str(exc)[:2000], None))
+                        await increment_codegen_progress(episode_id, failed=True)
                     finally:
                         if warmup:
                             warmup_event.set()
@@ -1024,6 +1064,7 @@ async def generate_remotion_code(
 
     if await cancelled():
         raise TaskCancelled("remotion codegen cancelled by user")
+    await set_codegen_phase(episode_id, "writing")
     used_web_entries: dict[str, list[dict]] = {}
     for payload, result, error, _cached_code in results:
         if payload.get("skip") or error or result is None:
@@ -1047,6 +1088,9 @@ async def generate_remotion_code(
         item = timeline_by_id[payload["shot_id"]]
         if error or result is None:
             failures[payload["shot_id"]] = error or "empty result"
+            stale_path = workdir / _code_path(item.shot.seq)
+            if stale_path.is_file():
+                stale_path.unlink()
             await _upsert_shot_row(
                 session,
                 episode_id=episode_id,
@@ -1113,6 +1157,7 @@ async def generate_remotion_code(
         shot_styles,
     )
 
+    await set_codegen_phase(episode_id, "validating")
     validation_error = None
     for attempt in range(2):
         if await cancelled():
@@ -1130,7 +1175,9 @@ async def generate_remotion_code(
                 for payload in payloads
                 if f"shot_{timeline_by_id[payload['shot_id']].shot.seq:04d}"
                 in validation_error
-            } or {payload["shot_id"] for payload in payloads}
+            }
+            if not affected:
+                break
             retry_payloads = [
                 payload for payload in payloads if payload["shot_id"] in affected
             ]
@@ -1145,6 +1192,9 @@ async def generate_remotion_code(
                 item = timeline_by_id[payload["shot_id"]]
                 if error or result is None:
                     failures[payload["shot_id"]] = error or "empty result"
+                    stale_path = workdir / _code_path(item.shot.seq)
+                    if stale_path.is_file():
+                        stale_path.unlink()
                     await _upsert_shot_row(
                         session,
                         episode_id=episode_id,
@@ -1235,6 +1285,7 @@ async def generate_remotion_code(
 
     if validation_error and not any(row.status == "READY" for row in all_rows):
         raise RemotionError(f"Remotion validation failed: {validation_error}")
+    await set_codegen_phase(episode_id, "done")
     return {"meta": meta.model_dump(), "failures": failures}
 
 
@@ -1338,6 +1389,7 @@ async def start_remotion_codegen(
     )
     session.add(node)
     meta = dict(episode.remotion_meta or {})
+    meta.pop("cancel_requested", None)
     meta["status"] = "generating"
     meta["error"] = None
     episode.remotion_meta = meta

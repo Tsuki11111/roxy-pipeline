@@ -24,6 +24,7 @@ from app.core.config import get_settings
 from app.core.speech import estimate_duration_s
 from app.models.core import Episode, EpisodeStatus, ScriptLine, Series
 from app.providers.llm import LLMClient, build_llm
+from app.providers.llm_metrics import llm_episode_scope
 
 
 class ArticleImportError(Exception):
@@ -81,12 +82,13 @@ async def import_article(
         instructions=instructions.strip() or "无",
     )
     try:
-        raw = await (llm or build_llm()).chat_json(
-            load_system_prompt(),
-            prompt,
-            temperature=0.55,
-            max_tokens=max(6000, min(30000, len(article) * 2)),
-        )
+        with llm_episode_scope(episode_id):
+            raw = await (llm or build_llm()).chat_json(
+                load_system_prompt(),
+                prompt,
+                temperature=0.55,
+                max_tokens=max(6000, min(30000, len(article) * 2)),
+            )
     except Exception:
         episode.status = original_status
         episode.current_node = None

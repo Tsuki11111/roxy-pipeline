@@ -5,6 +5,7 @@ import type {
   Episode,
   EpisodeActionAccepted,
   EpisodeAudioRead,
+  EpisodeCacheMetrics,
   EpisodeStyleState,
   ScriptRead,
   ScriptOptimizeResponse,
@@ -87,6 +88,8 @@ export const api = {
       `/api/v1/episodes${status ? `?status=${encodeURIComponent(status)}` : ""}`,
     ),
   getEpisode: (id: string) => request<Episode>(`/api/v1/episodes/${id}`),
+  getEpisodeCacheMetrics: (id: string) =>
+    request<EpisodeCacheMetrics>(`/api/v1/episodes/${id}/cache-metrics`),
   createEpisode: (payload: Record<string, unknown>) =>
     request<Episode>("/api/v1/episodes", {
       method: "POST",

@@ -31,6 +31,16 @@ def _resolve(value: str) -> Path:
     return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
 
 
+def _latest_mtime(path: Path) -> float:
+    latest = path.stat().st_mtime
+    for entry in path.rglob("*"):
+        try:
+            latest = max(latest, entry.stat().st_mtime)
+        except OSError:
+            continue
+    return latest
+
+
 async def cleanup_temp_dirs(
     session: AsyncSession,
     *,
@@ -61,7 +71,7 @@ async def cleanup_temp_dirs(
             ):
                 skipped.append(f"{label}:{child.name}:active")
                 continue
-            age_days = (now.timestamp() - child.stat().st_mtime) / 86400
+            age_days = (now.timestamp() - _latest_mtime(child)) / 86400
             if age_days < retention_days:
                 skipped.append(f"{label}:{child.name}:young")
                 continue

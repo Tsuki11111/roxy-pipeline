@@ -13,6 +13,12 @@ from celery.utils.log import get_task_logger
 
 from app.core.config import get_settings
 from app.models.core import Episode, EpisodeStatus, NodeRun, NodeStatus
+from app.render.progress import (
+    increment_render_progress,
+    set_render_current,
+    set_render_phase,
+    start_render_progress,
+)
 from app.render.remotion import render_shot_remotion
 from app.render.encode import concat_and_mux, get_ffmpeg
 from app.render.models import EpisodeSpec
@@ -152,6 +158,7 @@ def render_episode_task(
     out_dir = Path(settings.render_dir).resolve() / episode_id
     out_dir.mkdir(parents=True, exist_ok=True)
     mark_running(episode_id, node_run_id)
+    run_async(start_render_progress(episode_id, len(timeline.shots)))
 
     header = [
         render_shot_task.s(
@@ -209,6 +216,7 @@ def render_shot_task(
                 meta = {}
             if meta.get("hash") == digest:
                 logger.info("reused shot episode=%s seq=%d", episode_id, seq)
+                run_async(increment_render_progress(episode_id, skipped=True))
                 return {
                     "seq": seq,
                     "segment": str(segment),
@@ -227,6 +235,14 @@ def render_shot_task(
             raise RuntimeError(
                 "Remotion code is not ready; Playwright rendering has been removed"
             )
+        run_async(
+            set_render_current(
+                episode_id,
+                seq,
+                item.shot.shot_id,
+                item.shot.narration or "",
+            )
+        )
         segment, first_frame = render_shot_remotion(
             episode_spec,
             shot_id=item.shot.shot_id,
@@ -249,6 +265,7 @@ def render_shot_task(
             ),
             encoding="utf-8",
         )
+        run_async(increment_render_progress(episode_id))
         logger.info("rendered shot episode=%s seq=%d", episode_id, seq)
         return {
             "seq": seq,
@@ -258,12 +275,14 @@ def render_shot_task(
             "cached": False,
         }
     except TaskCancelled:
+        run_async(increment_render_progress(episode_id, failed=True))
         mark_failed(episode_id, node_run_id, "cancelled")
         raise
     except Exception as exc:
         logger.exception("shot render failed episode=%s seq=%d", episode_id, seq)
         if self.request.retries < self.max_retries:
             raise self.retry(exc=exc, countdown=5 * (self.request.retries + 1))
+        run_async(increment_render_progress(episode_id, failed=True))
         mark_failed(episode_id, node_run_id, f"shot {seq} failed: {exc}")
         raise
     finally:
@@ -281,6 +300,7 @@ def render_concat_task(
 ):
     try:
         _assert_not_cancelled(episode_id)
+        run_async(set_render_phase(episode_id, "concatenating"))
         shots = sorted(
             (result for result in results if result),
             key=lambda result: result["seq"],
@@ -295,7 +315,9 @@ def render_concat_task(
             total_ms,
             Path(audio_path) if audio_path else None,
         )
+        run_async(set_render_phase(episode_id, "exporting"))
         mark_success(episode_id, node_run_id, out_path)
+        run_async(set_render_phase(episode_id, "done"))
         logger.info(
             "concat done episode=%s shots=%d out=%s",
             episode_id,
@@ -304,10 +326,12 @@ def render_concat_task(
         )
         return {"output_path": out_path, "shots": len(segments)}
     except TaskCancelled:
+        run_async(set_render_phase(episode_id, "failed"))
         mark_failed(episode_id, node_run_id, "cancelled")
         raise
     except Exception as exc:
         logger.exception("concat failed episode=%s", episode_id)
+        run_async(set_render_phase(episode_id, "failed"))
         mark_failed(episode_id, node_run_id, f"concat failed: {exc}")
         raise
     finally:

@@ -308,8 +308,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 
 运行模式下直接打开 `http://127.0.0.1:8000`；开发模式（`-Dev`）使用 `http://127.0.0.1:5173`，Vite 把 `/api` 和 `/health` 代理到 `http://127.0.0.1:8000`。
 - 页面：总览、视频期列表/详情、资产库。
-- 详情页可直接导入/润色文稿、生成与确认分镜、配音、对齐、渲染、发布包和发布，运行中显示节点进度并支持取消。
-- 详情页「剪辑」tab 是分镜时间线编辑器：成片预览 + 镜头时间线 + 视觉属性面板；可改卡片类型/文案、角色立绘/位置、背景、动作和入场方向，保存后只重渲染受影响镜头。
+- 详情页可直接导入/润色文稿、生成与确认分镜、配音、对齐、渲染、发布包和发布，运行中显示节点进度并支持取消；渲染中进度卡显示逐镜头实时进度：阶段（逐镜头渲染 / 拼接与混音 / 导出成片）、已完成/总镜头数、失败与缓存复用数，以及当前正在渲染的镜头号和台词（接口 `GET /api/v1/episodes/{id}` 的 `render_progress`，Redis 存储，`RENDER_PROGRESS_ENABLED=true`，不可用时自动降级）。
+- 详情页「概览」显示 DeepSeek 缓存命中率仪表盘：本期/全站命中率、命中/未命中 tokens、最近 20 次调用明细，每 2 秒自动刷新（仅概览 Tab 激活时轮询）。指标由 `app/providers/llm_metrics.py` 写入 Redis，接口 `GET /api/v1/episodes/{id}/cache-metrics`，开关 `LLM_METRICS_ENABLED=true`；Redis 不可用时仅降级显示指标不可用，不影响 LLM 调用。
+- 详情页「剪辑」tab 是分镜时间线编辑器：成片预览 + 深色剪辑软件风格时间线 + 视觉属性面板。时间线含走带控制（播放/暂停、上一镜/下一镜、首尾）、`HH:MM:SS:FF` 时间码、缩放与「适应」、时间刻度尺、V1 画面轨 / A1 台词轨、与预览同步的可拖动播放头；点击/拖动刻度或轨道空白 seek，点击片段选择镜头并跳到镜头起点；片段按卡片类型着色，缩小时自动简化文字。可改卡片类型/文案、角色立绘/位置、背景、动作和入场方向，保存后只重渲染受影响镜头。
 - 详情页「风格」tab 在脚本确认后可从 16 种视频风格中多选，并为每个分镜组固定一种风格；同一视频可混用多种风格。切换时只重生成受影响分镜组的 Remotion 代码并自动重渲染。
 - 「镜头属性」顶部可直接写修改说明交给 Remotion Agent，只重生成当前镜头代码并自动重渲染。
 - 资产库支持按文稿生成素材、审批/拒绝；表格展示缩略图，点击缩略图或「预览」可打开大图并查看类型、尺寸、来源、reuse_key、来源链接/许可、Prompt 与文件路径。
@@ -321,8 +322,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 
 详情页「剪辑」tab：
 
-- 上方是上一次成片预览；点时间线镜头会跳转到对应时间点。
-- 时间线按镜头时长排布，显示镜头号、卡片类型和时长。
+- 上方是上一次成片预览；点时间线片段会选中镜头并把预览跳到对应时间点，播放时播放头同步移动；支持缩放/适应、时间码、走带控制与拖动播放头定位。
+- 时间线为深色剪辑软件风格，含 V1 画面轨与 A1 台词轨；片段按卡片类型着色，时间线内全部使用直角。
 - 属性面板可改卡片类型/文案、角色立绘/位置、背景、动作、入场方向；镜头时长由配音决定，只读。
 - **贴图层**：可上传 PNG/JPG/WebP，或输入描述让 DeepSeek 写 Seedream 提示词后在线生成候选；可调位置/宽度/底部距离/不透明度，白底素材选「白底融合」（multiply）。
 - 「保存镜头」只写 `shot` 与缓存键；「保存并重渲染」会重建 `render_spec` 并投递渲染，未变化的镜头复用片段缓存。
@@ -338,9 +339,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 每个镜头单独调用一次 DeepSeek，生成自由 TSX；Python 负责 `Root.tsx`、时长、素材映射和 Composition 注册。
 - 分镜可为镜头指定 `continuity_group` 与 `scene`（setting + entities）；同组共享背景和实体设定，codegen 按组串行，后一镜复用前一镜实体造型，实体节点必须带 `data-entity` 标记。
 - 角色由 `Stage` 自动放到背景层，所有 SVG 图示、图形和文字始终在角色上方；角色不能遮挡图示/文字。
-- 代码在 Docker 沙箱里 `tsc` + `remotion compositions` 校验，失败自动带编译错误重试一次。
+- 代码在 Docker 沙箱里 `tsc` + `remotion compositions` 校验，失败只带编译错误重试受影响镜头一次；覆盖复制模板前会清理已从模板删除的旧组件/脚本，生成失败镜头不会残留旧代码，校验错误未指向具体镜头时不会盲目重跑全部镜头。
 - 全部镜头 READY 后 `remotion_meta.enabled=true`，后续 `POST /actions/rerender` 自动走 Remotion；新期在配音/对齐完成后会**自动排队 Remotion codegen 再渲染**（`REMOTION_AUTO_CODEGEN=true`），失败或未全部 READY 时标记失败、不渲染（不再有 Playwright 回退）。
 - 生成过程中可在编辑器点「取消生成」，或调用 `POST /api/v1/episodes/{id}/actions/cancel-remotion`；已就绪的旧代码会保留。
+- 渲染过程中详情页进度卡与剪辑页「Remotion 渲染」卡片显示逐镜头渲染进度（阶段、已完成/总镜头数、失败/缓存复用、当前镜头号与台词），数据来自 Redis `roxy:render:progress:<episode_id>`（`RENDER_PROGRESS_ENABLED=true`，不可用时自动降级）。
+- 生成中编辑器「Remotion 渲染」卡片显示实时进度条：已完成/总镜头数、失败数、缓存复用数与当前阶段（生成镜头代码 / 写入结果 / Docker 沙箱校验）；进度存 Redis，`GET /api/v1/episodes/{id}/remotion` 在 `meta.progress` 返回（`REMOTION_PROGRESS_ENABLED=true`，不可用时自动降级）。
 - 单镜头修改：`POST /api/v1/episodes/{id}/remotion/shots/{shot_id}/revise`，把当前 TSX 和修改说明交给 Agent，只重生成该镜头并在成功后自动重渲染；编辑器里的「提交修改并重渲染」用的就是这个接口。
 - 渲染缓存键包含 renderer、Remotion 版本、镜像 digest、该镜头 code hash 和该镜头 style id，只失效受影响的镜头。
 - **渲染时联网图片搜索**：每个镜头生成前，Agent 会调用 DeepSeek 服务端联网工具 `deepseek_web_search` 自主判断该镜头是否需要真实网络图片（实拍/历史图像/科学示意图等）；需要时联网搜索可下载的图片 URL，由宿主 Python 下载、校验并规范化（长边 ≤1600px）到 `data/assets/web_image/` 和 workdir `public/assets/`，同时入库为 `web_image` 候选资产（记录来源页、站点、许可、原图 URL），再作为 `web_images` 交给 Remotion Agent 用 `Img` + `staticFile` 放进画面。沙箱仍无网络，生成代码禁止引用任何外链；搜索/下载失败会自动降级，不影响生成。
@@ -366,6 +369,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/build_remotion.p
 - 运行容器带 `--init`、内存/swap 上限和限容 tmpfs；超时会主动删除容器，启动脚本会清理已退出的沙箱容器。
 - 生成代码受 Skill 约束：单镜头 ≤7000 字符/180 行；不使用统一卡片组件，文字按当前风格指南原生融入画面、按需出现（纯演示镜头可不放文字）；`PaperCard`/`Card`/`Board`/`Label`/`Caption`/`TerminalCard` 会被生成检查拦截；文字/图形切换方式至少 3 种轮换，位移 ≥300px、缩放变化 ≥0.3、旋转 ≥5° 或 rotateY ≥45°（风格指南另有慢节奏要求时从其规定）。
 - 背景与字幕：`Stage` 按镜头所属分镜组的 `StyleProvider` 渲染对应风格背景（默认 Claude 暖纸：纸纹 + 底部浅阴影 + 手绘星）；字幕始终为深色半透明底、白字圆角字幕条，生成代码不画字幕。
+- 字体：模板与生成代码统一使用 `../theme` 导出的 `FONT_FAMILY` / `FONT_SERIF` / `FONT_MONO`（沙箱内对应 Noto Sans/Serif/Mono CJK SC），禁止自写字体栈；沙箱 fontconfig 强制通用族优先简体中文字形，避免回落到日文字形出现“复”“门”等错字。
 - 有角色的镜头必须有动效：从屏幕外冲入、呼吸轻摆、至少一次手势/让位；静态 `<Character>` 会被生成检查拦下。
 - 风格指南：每个镜头只按所属分镜组的风格指南（`prompts/remotion/styles/<id>.md`）配色/材质/线条/图形/动效；同组保持一致、跨组可混用；除所选风格自身的标志性视觉外，禁止与主题无关的赛博霓虹/故障/机器人装饰。
 - 字幕由 Python 生成 Root 时统一叠加 `SubtitleTrack`，按句级时间轴显示；生成代码不画字幕。
@@ -383,7 +387,7 @@ output/20261029-185432_8c7ade6b/
 ```
 
 - `OUTPUT_ROOT=./output`，只写本地文件系统；默认每期保留最新 `OUTPUT_KEEP_VERSIONS=2` 个版本。
-- `workflow.cleanup` 每日清理过期 `tmp/remotion`、`tmp/renders`。
+- 自动清理（每日）按目录树内最新文件时间判断 `tmp/remotion`（30 天）与 `tmp/renders`（7 天），避免模板旧时间戳导致新鲜工作目录被误删。
 - `episode.output_path` 指向该目录，`episode.output_meta` 记录本地路径和导出时间。
 - 没有对象存储副本；备份时同时保留 `data/db`、`data/assets` 和 `output/`。
 
@@ -411,6 +415,7 @@ Celery/Redis worker 已在快速开始中给出启动命令；Web 控制台见�
 - DeepSeek Base URL：`https://api.deepseek.com`
 - 火山方舟 Base URL：`https://ark.cn-beijing.volces.com/api/v3`
 - DeepSeek 提示词按「静态规则 → 单期上下文 → 风格指南 → 单镜头动态数据」组织以命中自动前缀缓存；Remotion Skill 只在系统提示注入一次，多分镜组并发生成前会先串行预热首个镜头；调用日志输出 `cache_hit_tokens` / `cache_miss_tokens` / `cache_hit_rate`。
+- `deepseek-flash` 全局默认关闭思考模式：请求带 `thinking: {"type": "disabled"}`，不返回 `reasoning_content`，`completion_tokens` 不含思考过程；需要更强推理时在 `.env` 设 `DEEPSEEK_THINKING_ENABLED=true`。**Remotion codegen 例外**：默认单独开启思考并设 `reasoning_effort=low`（`REMOTION_THINKING_ENABLED=true`、`REMOTION_REASONING_EFFORT=low`，仅作用于 Remotion 镜头代码生成，用于保证画面布局与信息图质量；开启思考时 `completion_tokens` 包含 reasoning tokens，设为 false 可降低输出 token 与耗时但画面质量可能下降）。
 - 校验脚本：[scripts/tools/check_llm.py](scripts/tools/check_llm.py)；Key 只在本地 `.env`，不会提交。
 
 ## 文档

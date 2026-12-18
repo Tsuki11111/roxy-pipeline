@@ -1,7 +1,9 @@
 export const FONT_FAMILY =
-  '"PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif';
+  '"Noto Sans CJK SC", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Source Han Sans SC", sans-serif';
 export const FONT_SERIF =
-  '"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
+  '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
+export const FONT_MONO =
+  '"Noto Sans Mono CJK SC", "Noto Sans Mono", ui-monospace, Consolas, monospace';
 export const INK = '#23201b';
 export const INK_SOFT = '#5f574b';
 export const PAPER = '#f3eee3';

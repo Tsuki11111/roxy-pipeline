@@ -4,13 +4,16 @@ import {
   App,
   Button,
   Card,
+  Col,
   Descriptions,
+  Divider,
   Empty,
   Form,
   Input,
   InputNumber,
   Modal,
   Progress,
+  Row,
   Select,
   Space,
   Spin,
@@ -32,13 +35,20 @@ import { api } from "../api";
 import type {
   Episode,
   EpisodeAudioRead,
+  EpisodeCacheMetrics,
   ScriptLine,
   ScriptRead,
   Shot,
   StoryboardRead,
   VideoStyle,
 } from "../types";
-import { episodeStatusMeta, formatDate, formatDuration, statusMeta } from "../ui";
+import {
+  episodeStatusMeta,
+  formatDate,
+  formatDuration,
+  RENDER_PHASE_LABELS,
+  statusMeta,
+} from "../ui";
 import EpisodeEditorTab from "./EpisodeEditorTab";
 import StyleTab from "./StyleTab";
 
@@ -302,6 +312,11 @@ export default function EpisodeDetailPage() {
     Boolean(episode.output_path),
   );
   const percent = STAGE_PERCENT[episode.status] ?? 0;
+  const renderProgress =
+    episode.current_node === "render.episode" && episode.render_progress
+      ? episode.render_progress
+      : null;
+  const displayPercent = renderProgress?.percent ?? percent;
   const nodeLabel =
     (episode.current_node && NODE_LABELS[episode.current_node]) ||
     `${meta.label}：任务执行中`;
@@ -368,9 +383,29 @@ export default function EpisodeDetailPage() {
                 {episode.current_node ? ` · ${episode.current_node}` : ""}
               </Typography.Paragraph>
             </div>
-            <Tag color="processing">{percent}%</Tag>
+            <Tag color="processing">{displayPercent}%</Tag>
           </div>
-          <Progress percent={percent} status="active" showInfo={false} />
+          <Progress percent={displayPercent} status="active" showInfo={false} />
+          {renderProgress && (
+            <div style={{ marginBottom: 8 }}>
+              <Typography.Text>
+                阶段：{RENDER_PHASE_LABELS[renderProgress.phase] ?? "渲染"}
+              </Typography.Text>
+              <Typography.Text type="secondary">
+                {" "}· 镜头 {renderProgress.completed} / {renderProgress.total}
+                {renderProgress.failed ? ` · 失败 ${renderProgress.failed}` : ""}
+                {renderProgress.skipped ? ` · 缓存复用 ${renderProgress.skipped}` : ""}
+              </Typography.Text>
+              {renderProgress.phase === "rendering" && renderProgress.current_seq ? (
+                <div>
+                  <Typography.Text type="secondary">
+                    正在渲染镜头 #{renderProgress.current_seq}
+                    {renderProgress.current_text ? `：${renderProgress.current_text}` : ""}
+                  </Typography.Text>
+                </div>
+              ) : null}
+            </div>
+          )}
           <Typography.Text type="secondary">
             页面每 3 秒自动刷新 · 已等待 {elapsed} 秒
           </Typography.Text>
@@ -402,7 +437,13 @@ export default function EpisodeDetailPage() {
           {
             key: "overview",
             label: "概览",
-            children: <Overview episode={episode} styleName={styleName} />,
+            children: (
+              <Overview
+                episode={episode}
+                styleName={styleName}
+                active={activeTab === "overview"}
+              />
+            ),
           },
           {
             key: "script",
@@ -454,9 +495,11 @@ export default function EpisodeDetailPage() {
 function Overview({
   episode,
   styleName,
+  active,
 }: {
   episode: Episode;
   styleName: string;
+  active: boolean;
 }) {
   return (
     <Space direction="vertical" size={16} style={{ width: "100%" }}>
@@ -501,17 +544,232 @@ function Overview({
             ];
             const current = order.indexOf(episode.status);
             const done = current > index || ["PUBLISHED"].includes(episode.status);
-            const active = current === index;
+            const activeStep = current === index;
             return (
-              <Tag key={step} color={active ? "purple" : done ? "green" : "default"}>
-                {done ? "✓ " : active ? "● " : ""}
+              <Tag key={step} color={activeStep ? "purple" : done ? "green" : "default"}>
+                {done ? "✓ " : activeStep ? "● " : ""}
                 {step}
               </Tag>
             );
           })}
         </Space>
       </Card>
+      <CacheMetricsCard episodeId={episode.id} active={active} />
     </Space>
+  );
+}
+
+const CACHE_KIND_LABELS: Record<string, string> = {
+  chat: "文本生成",
+  web_search: "联网搜索",
+  vision: "视觉理解",
+};
+
+function formatCacheRate(rate: number | null | undefined): string {
+  return rate == null ? "—" : `${(rate * 100).toFixed(1)}%`;
+}
+
+function formatCacheTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+function CacheMetricsCard({
+  episodeId,
+  active,
+}: {
+  episodeId: string;
+  active: boolean;
+}) {
+  const [metrics, setMetrics] = useState<EpisodeCacheMetrics | null>(null);
+  const [fetchedAt, setFetchedAt] = useState<Date | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const data = await api.getEpisodeCacheMetrics(episodeId);
+        if (!cancelled) {
+          setMetrics(data);
+          setFetchedAt(new Date());
+        }
+      } catch {
+        // Keep the last known metrics while a polling request fails.
+      }
+    };
+    load();
+    const timer = window.setInterval(load, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [episodeId, active]);
+
+  const stats = metrics?.episode;
+  const overall = metrics?.overall;
+  const unavailable = Boolean(metrics && !stats?.available);
+  const rate = stats?.cache_hit_rate ?? null;
+  const percent = rate == null ? 0 : Math.round(rate * 100);
+  const strokeColor =
+    rate == null
+      ? "#d9d9d9"
+      : percent >= 70
+        ? "#52c41a"
+        : percent >= 40
+          ? "#1677ff"
+          : "#fa8c16";
+  const useOverallRecent = !stats?.recent?.length && Boolean(overall?.recent?.length);
+  const recentCalls = useOverallRecent ? overall?.recent ?? [] : stats?.recent ?? [];
+
+  return (
+    <Card
+      title="DeepSeek 缓存命中率"
+      extra={
+        <Space size={8}>
+          {unavailable ? <Tag color="red">指标不可用</Tag> : <Tag color="green">实时</Tag>}
+          <Typography.Text type="secondary">
+            每 2 秒刷新
+            {fetchedAt ? ` · ${fetchedAt.toLocaleTimeString("zh-CN", { hour12: false })}` : ""}
+          </Typography.Text>
+        </Space>
+      }
+    >
+      {unavailable ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="缓存指标暂不可用"
+          description="无法连接 Redis 读写命中指标，请确认本地 Redis 服务正在运行。"
+        />
+      ) : (
+        <>
+          <Row gutter={[24, 16]} align="middle">
+            <Col xs={24} md={7} style={{ textAlign: "center" }}>
+              <Progress
+                type="dashboard"
+                percent={percent}
+                size={190}
+                strokeColor={strokeColor}
+                format={() => (stats?.calls ? formatCacheRate(rate) : "—")}
+              />
+              <div>
+                <Typography.Text strong>本期缓存命中率</Typography.Text>
+              </div>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                命中 tokens ÷（命中 + 未命中）
+              </Typography.Text>
+            </Col>
+            <Col xs={24} md={17}>
+              <Row gutter={[16, 16]}>
+                <Col xs={12} md={6}>
+                  <Statistic title="本期调用次数" value={stats?.calls ?? 0} suffix="次" />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Statistic title="命中 Tokens" value={stats?.cache_hit_tokens ?? 0} />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Statistic title="未命中 Tokens" value={stats?.cache_miss_tokens ?? 0} />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Statistic
+                    title="最近 20 次命中率"
+                    value={formatCacheRate(stats?.recent_hit_rate)}
+                  />
+                </Col>
+              </Row>
+              <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+                <Col xs={12} md={6}>
+                  <Statistic title="全站累计调用" value={overall?.calls ?? 0} suffix="次" />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Statistic
+                    title="全站累计命中率"
+                    value={formatCacheRate(overall?.cache_hit_rate)}
+                  />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Statistic
+                    title="全站命中 Tokens"
+                    value={overall?.cache_hit_tokens ?? 0}
+                  />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Statistic
+                    title="全站未命中 Tokens"
+                    value={overall?.cache_miss_tokens ?? 0}
+                  />
+                </Col>
+              </Row>
+            </Col>
+          </Row>
+          <Divider style={{ margin: "16px 0" }} />
+          <Space style={{ marginBottom: 8 }} wrap>
+            <Typography.Text strong>
+              {useOverallRecent ? "全站最近调用" : "本期最近调用"}
+            </Typography.Text>
+            <Typography.Text type="secondary">最多保留最近 20 次</Typography.Text>
+          </Space>
+          <Table
+            size="small"
+            pagination={false}
+            rowKey={(record, index) => `${record.created_at}-${index ?? 0}`}
+            dataSource={recentCalls}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="暂无调用记录，运行脚本 / 分镜 / Remotion 生成后自动更新"
+                />
+              ),
+            }}
+            columns={[
+              {
+                title: "时间",
+                dataIndex: "created_at",
+                width: 110,
+                render: (value: string) => formatCacheTime(value),
+              },
+              {
+                title: "类型",
+                dataIndex: "kind",
+                width: 110,
+                render: (value: string) => (
+                  <Tag>{CACHE_KIND_LABELS[value] ?? value}</Tag>
+                ),
+              },
+              { title: "模型", dataIndex: "model", width: 150 },
+              {
+                title: "命中 Tokens",
+                dataIndex: "cache_hit_tokens",
+                width: 130,
+                render: (value: number) => value.toLocaleString(),
+              },
+              {
+                title: "未命中 Tokens",
+                dataIndex: "cache_miss_tokens",
+                width: 140,
+                render: (value: number) => value.toLocaleString(),
+              },
+              {
+                title: "命中率",
+                dataIndex: "cache_hit_rate",
+                width: 100,
+                render: (value: number | null) => formatCacheRate(value),
+              },
+              {
+                title: "耗时",
+                dataIndex: "latency_ms",
+                width: 90,
+                render: (value: number) => `${value} ms`,
+              },
+            ]}
+          />
+        </>
+      )}
+    </Card>
   );
 }
 

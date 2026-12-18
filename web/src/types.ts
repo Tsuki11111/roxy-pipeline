@@ -23,6 +23,20 @@ export interface Series {
   created_at: string;
 }
 
+export interface RenderProgress {
+  phase: string;
+  total: number;
+  completed: number;
+  failed: number;
+  skipped: number;
+  percent: number | null;
+  current_seq: number | null;
+  current_shot_id: string | null;
+  current_text: string;
+  started_at?: string | null;
+  updated_at?: string | null;
+}
+
 export interface Episode {
   id: string;
   series_id: string;
@@ -44,6 +58,7 @@ export interface Episode {
   audio_meta: Record<string, any> | null;
   output_meta: Record<string, any> | null;
   remotion_meta: Record<string, any> | null;
+  render_progress?: RenderProgress | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -195,6 +210,39 @@ export interface EpisodeActionAccepted {
   status: EpisodeStatus;
   node_key: string;
   operation_id: string;
+}
+
+export interface LlmCacheCall {
+  created_at: string;
+  kind: string;
+  model: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cache_hit_tokens: number;
+  cache_miss_tokens: number;
+  cache_hit_rate: number | null;
+  latency_ms: number;
+  episode_id?: string | null;
+}
+
+export interface LlmCacheStats {
+  available: boolean;
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cache_hit_tokens: number;
+  cache_miss_tokens: number;
+  cache_hit_rate: number | null;
+  recent_calls: number;
+  recent_hit_rate: number | null;
+  updated_at: string | null;
+  recent: LlmCacheCall[];
+}
+
+export interface EpisodeCacheMetrics {
+  episode_id: string;
+  episode: LlmCacheStats;
+  overall: LlmCacheStats;
 }
 
 

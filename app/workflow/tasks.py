@@ -35,19 +35,34 @@ async def _reconcile_stale() -> list[str]:
         )
         for node in nodes:
             episode = await session.get(Episode, node.episode_id)
-            if episode is None or episode.status in {
-                EpisodeStatus.PUBLISHED,
-                EpisodeStatus.CANCELLED,
-                EpisodeStatus.READY,
-            }:
+            if episode is None or episode.status == EpisodeStatus.CANCELLED:
                 continue
             node.status = NodeStatus.FAILED
             node.finished_at = datetime.now(timezone.utc)
             node.error = (
                 f"stale heartbeat: no update for {settings.reconciler_stale_s}s"
             )
-            if episode.current_node == node.node_key:
-                episode.health = "FAILED"
+            current_key = (
+                "remotion.generate"
+                if node.node_key == "remotion.codegen"
+                else node.node_key
+            )
+            if episode.current_node in {node.node_key, current_key}:
+                meta = dict(episode.remotion_meta or {})
+                if episode.status in {
+                    EpisodeStatus.PUBLISHED,
+                    EpisodeStatus.READY,
+                }:
+                    # READY/PUBLISHED 期次重新生成代码时状态仍是 READY，
+                    # 进程被杀后节点会一直停在 RUNNING，需要恢复卡片状态。
+                    if meta.get("status") == "generating":
+                        meta.pop("cancel_requested", None)
+                        meta["status"] = "ready" if meta.get("enabled") else "failed"
+                        meta["error"] = node.error
+                        episode.remotion_meta = meta
+                    episode.health = "OK" if meta.get("enabled") else "WARNING"
+                else:
+                    episode.health = "FAILED"
                 episode.current_node = None
             stale.append(node.id)
         await session.commit()

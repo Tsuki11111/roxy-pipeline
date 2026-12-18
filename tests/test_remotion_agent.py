@@ -11,6 +11,7 @@ from app.agents.remotion.service import (
     _check_layering,
     _check_layout,
     _generate_one,
+    _prepare_workdir,
     generate_remotion_code,
     start_remotion_codegen,
 )
@@ -260,6 +261,8 @@ def test_remotion_prompt_reuses_cached_prefix():
     assert "card_style" not in first
     assert "背景与文字" in style_guide
     assert "PaperCard" not in style_guide
+    assert "FONT_FAMILY" in system
+    assert "字体硬规则" in first
 
 
 def test_generate_one_rejects_caption():
@@ -448,6 +451,14 @@ async def test_cancel_remotion_codegen(client, episode, session):
     assert episode_row.remotion_meta["status"] == "cancelled"
     assert episode_row.health == "WARNING"
 
+    restart = await client.post(
+        f"/api/v1/episodes/{ep['id']}/actions/generate-remotion", json={}
+    )
+    assert restart.status_code == 202, restart.text
+    await session.refresh(episode_row)
+    assert episode_row.remotion_meta["status"] == "generating"
+    assert "cancel_requested" not in episode_row.remotion_meta
+
 
 async def test_start_auto_render_queues_codegen(episode, session):
     _, ep = episode
@@ -529,6 +540,35 @@ async def test_start_remotion_codegen_queues_task(client, episode, session):
     assert event.payload["episode_id"] == ep["id"]
 
 
+async def test_get_remotion_includes_live_progress(client, episode, session, monkeypatch):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"])
+    start = await client.post(
+        f"/api/v1/episodes/{ep['id']}/actions/generate-remotion", json={}
+    )
+    assert start.status_code == 202, start.text
+
+    async def fake_progress(episode_id: str):
+        assert episode_id == ep["id"]
+        return {
+            "phase": "generating",
+            "total": 1,
+            "completed": 0,
+            "failed": 0,
+            "skipped": 0,
+            "percent": 0,
+        }
+
+    monkeypatch.setattr(
+        "app.api.routes.episodes.render.get_codegen_progress", fake_progress
+    )
+    response = await client.get(f"/api/v1/episodes/{ep['id']}/remotion")
+    assert response.status_code == 200, response.text
+    progress = response.json()["meta"]["progress"]
+    assert progress["phase"] == "generating"
+    assert progress["total"] == 1
+
+
 async def test_revise_remotion_shot_queues_instruction(client, episode, session):
     _, ep = episode
     await seed_ready_episode(session, ep["id"])
@@ -567,6 +607,97 @@ async def test_revise_remotion_shot_queues_instruction(client, episode, session)
     assert event.payload["instructions"] == {
         shot.id: "把右上角的星星移出卡片，其他不变"
     }
+
+
+async def test_prepare_workdir_prunes_stale_template_files(monkeypatch, tmp_path):
+    from app.agents.remotion import docker
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_work_root", str(tmp_path))
+    workdir = docker.workdir_for("ep-prune-test")
+    components = workdir / "src" / "components"
+    components.mkdir(parents=True)
+    stale = components / "PaperCard.tsx"
+    stale.write_text("// stale component", encoding="utf-8")
+    shots = workdir / "src" / "shots"
+    shots.mkdir(parents=True)
+    generated = shots / "shot_0001.tsx"
+    generated.write_text("// keep generated shot", encoding="utf-8")
+
+    prepared = _prepare_workdir("ep-prune-test")
+
+    assert not stale.exists()
+    assert (prepared / "src" / "components" / "Stage.tsx").is_file()
+    assert generated.read_text(encoding="utf-8") == "// keep generated shot"
+
+
+def test_prepare_workdir_refreshes_mtime(monkeypatch, tmp_path):
+    import os
+    import time
+
+    from app.agents.remotion import docker
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_work_root", str(tmp_path))
+    workdir = docker.workdir_for("ep-mtime-test")
+    workdir.mkdir(parents=True)
+    old = time.time() - 60 * 86400
+    os.utime(workdir, (old, old))
+
+    prepared = _prepare_workdir("ep-mtime-test")
+
+    assert prepared.stat().st_mtime > time.time() - 60
+
+
+async def test_failed_shot_removes_stale_code_and_root_entry(
+    episode, session, monkeypatch, tmp_path
+):
+    from app.agents.remotion import docker
+
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"])
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_work_root", str(tmp_path))
+    monkeypatch.setattr(settings, "remotion_codegen_concurrency", 1)
+    monkeypatch.setattr(
+        "app.agents.remotion.service.build_llm", lambda: FailingRemotionLLM()
+    )
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.validate_workdir", lambda workdir: ""
+    )
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.image_digest", lambda: "sha256:test"
+    )
+    workdir = docker.workdir_for(ep["id"])
+    stale = workdir / "src" / "shots" / "shot_0001.tsx"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text(
+        "import {PaperCard} from '../components/PaperCard';\n"
+        "export const Shot_0001 = () => <PaperCard text=\"x\" />;\n",
+        encoding="utf-8",
+    )
+
+    _, node = await start_remotion_codegen(session, ep["id"])
+    await session.commit()
+    result = await generate_remotion_code(session, ep["id"], node.id)
+    await session.commit()
+
+    shot = await session.scalar(select(Shot).where(Shot.episode_id == ep["id"]))
+    assert shot is not None
+    assert shot.id in result["failures"]
+    assert not stale.exists()
+    root = (workdir / "src" / "Root.tsx").read_text(encoding="utf-8")
+    assert "Shot_0001" not in root
+    row = await session.scalar(
+        select(RemotionShot).where(RemotionShot.episode_id == ep["id"])
+    )
+    assert row is not None
+    assert row.status == "FAILED"
+
+
+class FailingRemotionLLM:
+    async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
+        raise RuntimeError("model error")
 
 
 async def test_generate_remotion_code_persists_component_and_meta(
@@ -617,6 +748,35 @@ async def test_generate_remotion_code_persists_component_and_meta(
     assert "SubtitleTrack" in root
     assert "这是用于 Remotion 测试的一句台词" in root
     assert "durationInFrames={50}" in root
+
+
+async def test_generate_applies_remotion_thinking_setting(
+    episode, session, monkeypatch
+):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"])
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_codegen_concurrency", 1)
+    monkeypatch.setattr(settings, "remotion_thinking_enabled", True)
+    monkeypatch.setattr(settings, "remotion_reasoning_effort", "low")
+    llm = FakeRemotionLLM()
+    llm.thinking_enabled = False
+    llm.reasoning_effort = "high"
+    monkeypatch.setattr("app.agents.remotion.service.build_llm", lambda: llm)
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.validate_workdir", lambda workdir: ""
+    )
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.image_digest", lambda: "sha256:test"
+    )
+
+    _, node = await start_remotion_codegen(session, ep["id"])
+    await session.commit()
+    await generate_remotion_code(session, ep["id"], node.id)
+    await session.commit()
+
+    assert llm.thinking_enabled is True
+    assert llm.reasoning_effort == "low"
 
 
 async def test_generate_retries_truncated_with_compact_feedback(

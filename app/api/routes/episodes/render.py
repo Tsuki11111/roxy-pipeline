@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.remotion.docker import workdir_for as remotion_workdir
+from app.agents.remotion.progress import get_codegen_progress
 from app.agents.remotion.service import (
     RemotionConflict,
     RemotionRequestError,
@@ -242,13 +243,18 @@ async def get_remotion(
             )
         ).all()
     )
+    meta = episode.remotion_meta
+    if isinstance(meta, dict) and meta.get("status") == "generating":
+        progress = await get_codegen_progress(episode_id)
+        if progress is not None:
+            meta = {**meta, "progress": progress}
     return RemotionEpisodeRead(
         episode_id=episode.id,
         status=episode.status,
         health=episode.health,
         style_ids=episode.style_ids or [],
         group_styles=episode.group_styles or {},
-        meta=episode.remotion_meta,
+        meta=meta,
         shots=[_remotion_shot_read(row, seq) for row, seq in rows],
     )
 

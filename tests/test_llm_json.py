@@ -100,3 +100,79 @@ async def test_chat_json_logs_cache_usage(monkeypatch, caplog):
     assert "cache_hit_tokens=64" in caplog.text
     assert "cache_miss_tokens=36" in caplog.text
     assert "cache_hit_rate=64.0%" in caplog.text
+
+
+async def test_chat_json_disables_thinking_by_default(monkeypatch):
+    captured: dict = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "{}"}, "finish_reason": "stop"}
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            captured.update(kwargs.get("json") or {})
+            return FakeResponse()
+
+    monkeypatch.setattr("app.providers.llm.httpx.AsyncClient", FakeAsyncClient)
+    client = DeepSeekClient(
+        api_key="test", base_url="http://example.invalid", model="deepseek-flash"
+    )
+    assert await client.chat_json("system", "user") == {}
+    assert captured["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in captured
+
+
+async def test_chat_json_sends_reasoning_effort_when_thinking_enabled(monkeypatch):
+    captured: dict = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "{}"}, "finish_reason": "stop"}
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            captured.update(kwargs.get("json") or {})
+            return FakeResponse()
+
+    monkeypatch.setattr("app.providers.llm.httpx.AsyncClient", FakeAsyncClient)
+    client = DeepSeekClient(
+        api_key="test", base_url="http://example.invalid", model="deepseek-flash"
+    )
+    client.thinking_enabled = True
+    client.reasoning_effort = "low"
+    assert await client.chat_json("system", "user") == {}
+    assert captured["thinking"] == {"type": "enabled"}
+    assert captured["reasoning_effort"] == "low"

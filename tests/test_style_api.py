@@ -135,7 +135,30 @@ def test_every_style_guide_exists():
         assert "PaperCard" not in guide
         assert "card_style" not in guide
         assert "不套统一卡片组件" in guide
+        assert any(
+            token in guide for token in ("FONT_FAMILY", "FONT_SERIF", "FONT_MONO")
+        )
     assert load_style_guide("claude-paper").strip()
+
+
+def test_remotion_fonts_use_simplified_chinese_glyphs():
+    root = Path(__file__).resolve().parents[1]
+    theme = (root / "infra/remotion/template/src/theme.ts").read_text(
+        encoding="utf-8"
+    )
+    assert '"Noto Sans CJK SC"' in theme
+    assert '"Noto Serif CJK SC"' in theme
+    assert '"Noto Sans Mono CJK SC"' in theme
+    assert "FONT_MONO" in theme
+    dockerfile = (root / "infra/remotion/Dockerfile").read_text(encoding="utf-8")
+    assert "infra/remotion/fonts.conf" in dockerfile
+    fontconfig = (root / "infra/remotion/fonts.conf").read_text(encoding="utf-8")
+    for name in (
+        "Noto Sans CJK SC",
+        "Noto Serif CJK SC",
+        "Noto Sans Mono CJK SC",
+    ):
+        assert name in fontconfig
 
 
 def test_normalize_style_ids_keeps_order_and_drops_unknown():

@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.models.core import Asset, AssetStatus, AssetType, Episode, ScriptLine
 from app.providers.imagegen import ImageProvider, build_image_provider
 from app.providers.llm import LLMClient, build_llm
+from app.providers.llm_metrics import llm_episode_scope
 
 ALLOWED_TYPES = {"background", "prop", "icon", "cover"}
 DEFAULT_SIZES = {
@@ -84,6 +85,7 @@ async def plan_assets(
     *,
     asset_type: AssetKind | None = None,
     count: int = 1,
+    episode_id: str | None = None,
     llm: LLMClient | None = None,
 ) -> list[AssetPlan]:
     settings = get_settings()
@@ -94,14 +96,15 @@ async def plan_assets(
 
     existing, existing_keys = await _existing_context(session)
     llm = llm or build_llm()
-    result = await llm.chat_json(
-        load_system_prompt(),
-        build_user_prompt(
-            text, asset_type=asset_type, count=count, existing=existing
-        ),
-        temperature=0.2,
-        max_tokens=2000,
-    )
+    with llm_episode_scope(episode_id):
+        result = await llm.chat_json(
+            load_system_prompt(),
+            build_user_prompt(
+                text, asset_type=asset_type, count=count, existing=existing
+            ),
+            temperature=0.2,
+            max_tokens=2000,
+        )
     raw_assets = result.get("assets")
     if not isinstance(raw_assets, list):
         raise AssetAgentError("asset planner returned no assets list")
@@ -159,7 +162,12 @@ async def generate_assets_from_text(
     llm = llm or build_llm()
     provider = image_provider or build_image_provider()
     plans = await plan_assets(
-        session, text, asset_type=asset_type, count=count, llm=llm
+        session,
+        text,
+        asset_type=asset_type,
+        count=count,
+        episode_id=episode_id,
+        llm=llm,
     )
 
     out_dir = Path(settings.asset_agent_tmp_dir)

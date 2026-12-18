@@ -20,6 +20,7 @@ from app.agents.script.validation import (
 from app.core.config import get_settings
 from app.models.core import Episode, EpisodeStatus, ScriptLine, Series
 from app.providers.llm import LLMClient, build_llm
+from app.providers.llm_metrics import llm_episode_scope
 
 
 class ScriptOptimizeError(Exception):
@@ -97,12 +98,13 @@ async def optimize_script(
         )
         + f"\n\n额外要求：{instructions.strip() or '无'}"
     )
-    raw = await (llm or build_llm()).chat_json(
-        load_system_prompt(),
-        prompt,
-        temperature=0.55,
-        max_tokens=max(2000, len(lines) * 160),
-    )
+    with llm_episode_scope(episode_id):
+        raw = await (llm or build_llm()).chat_json(
+            load_system_prompt(),
+            prompt,
+            temperature=0.55,
+            max_tokens=max(2000, len(lines) * 160),
+        )
     raw_lines = raw.get("lines")
     if not isinstance(raw_lines, list):
         raise ScriptOptimizeError("optimizer returned no lines list")

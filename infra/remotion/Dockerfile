@@ -19,6 +19,7 @@ COPY infra/remotion/template/package.json infra/remotion/template/package-lock.j
 RUN npm ci --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force
 COPY infra/remotion/template/ ./
+COPY infra/remotion/fonts.conf /etc/fonts/conf.d/99-roxy-zh-cn.conf
 
 RUN useradd -u 10001 -m appuser \
     && mkdir -p /home/appuser/.cache \

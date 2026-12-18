@@ -205,6 +205,45 @@ async def test_reconciler_marks_stale_node_failed(
         assert episode_row.health == "FAILED"
 
 
+async def test_reconciler_clears_stale_codegen_on_ready_episode(
+    episode, session, db, monkeypatch, tmp_path
+):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"], tmp_path, monkeypatch)
+    row = await session.get(Episode, ep["id"])
+    row.status = EpisodeStatus.READY
+    row.current_node = "remotion.generate"
+    row.health = "OK"
+    row.remotion_meta = {"status": "generating", "enabled": True}
+    node = NodeRun(
+        episode_id=ep["id"],
+        node_key="remotion.codegen",
+        status=NodeStatus.RUNNING,
+        heartbeat_at=datetime.now(timezone.utc) - timedelta(hours=2),
+    )
+    session.add(node)
+    await session.commit()
+
+    _, session_factory = db
+
+    @asynccontextmanager
+    async def fake_task_session():
+        async with session_factory() as db_session:
+            yield db_session
+
+    monkeypatch.setattr("app.workflow.tasks.task_session", fake_task_session)
+    stale = await _reconcile_stale()
+    assert stale == [node.id]
+
+    async with session_factory() as check:
+        node_row = await check.get(NodeRun, node.id)
+        episode_row = await check.get(Episode, ep["id"])
+        assert node_row.status == NodeStatus.FAILED
+        assert episode_row.current_node is None
+        assert episode_row.health == "OK"
+        assert episode_row.remotion_meta["status"] == "ready"
+
+
 def _make_video(path: Path) -> None:
     result = subprocess.run(
         [

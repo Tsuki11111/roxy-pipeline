@@ -76,6 +76,7 @@ class EpisodeRead(BaseModel):
     audio_meta: dict | None
     output_meta: dict | None
     remotion_meta: dict | None = None
+    render_progress: dict | None = None
     version: int
     created_at: datetime
     updated_at: datetime
@@ -96,6 +97,39 @@ class EpisodeActionAccepted(BaseModel):
     status: EpisodeStatus
     node_key: str
     operation_id: str
+
+
+class LlmCacheCallRead(BaseModel):
+    created_at: datetime
+    kind: str
+    model: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
+    cache_hit_rate: float | None = None
+    latency_ms: int = 0
+    episode_id: str | None = None
+
+
+class LlmCacheStatsRead(BaseModel):
+    available: bool = True
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
+    cache_hit_rate: float | None = None
+    recent_calls: int = 0
+    recent_hit_rate: float | None = None
+    updated_at: datetime | None = None
+    recent: list[LlmCacheCallRead] = Field(default_factory=list)
+
+
+class EpisodeCacheMetricsRead(BaseModel):
+    episode_id: str
+    episode: LlmCacheStatsRead
+    overall: LlmCacheStatsRead
 
 
 class EpisodeStyleRequest(BaseModel):

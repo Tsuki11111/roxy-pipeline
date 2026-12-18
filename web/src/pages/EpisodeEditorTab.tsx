@@ -9,6 +9,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Progress,
   Select,
   Space,
   Table,
@@ -25,6 +26,7 @@ import {
   UploadOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
+import ShotTimeline from "../components/ShotTimeline";
 import type {
   Asset,
   Episode,
@@ -33,14 +35,8 @@ import type {
   Shot,
   StoryboardRead,
 } from "../types";
+import { CARD_LABELS, formatDuration, RENDER_PHASE_LABELS } from "../ui";
 
-const CARD_LABELS: Record<string, string> = {
-  chat_bubble: "对话气泡",
-  terminal: "终端",
-  browser: "浏览器",
-  icon: "图标",
-  pure_text: "纯文字",
-};
 const POSITION_OPTIONS = [
   { value: "left", label: "左侧" },
   { value: "right", label: "右侧" },
@@ -79,6 +75,12 @@ const OVERLAY_SIZES = [
   { value: "1920x1080", label: "横图 1920×1080" },
 ];
 const EDITABLE_STATUSES = ["READY", "PUBLISHED"];
+const REMOTION_PHASE_LABELS: Record<string, string> = {
+  generating: "生成镜头代码",
+  writing: "写入结果",
+  validating: "Docker 沙箱校验",
+  done: "完成",
+};
 
 interface Props {
   episode: Episode;
@@ -102,6 +104,8 @@ export default function EpisodeEditorTab({
   const [propAssets, setPropAssets] = useState<Asset[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [playheadMs, setPlayheadMs] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [saving, setSaving] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [sawRendering, setSawRendering] = useState(false);
@@ -134,6 +138,30 @@ export default function EpisodeEditorTab({
   const selectedRemotion = remotion?.shots.find(
     (shot) => shot.shot_id === selected?.id,
   );
+  const remotionProgress =
+    remotion?.meta?.status === "generating"
+      ? (remotion.meta.progress as
+          | {
+              phase?: string;
+              total?: number;
+              completed?: number;
+              failed?: number;
+              skipped?: number;
+            }
+          | undefined)
+      : undefined;
+  const remotionTotal = remotionProgress?.total ?? 0;
+  const remotionCompleted = remotionProgress?.completed ?? 0;
+  const remotionPercent =
+    remotionTotal > 0
+      ? Math.min(100, Math.round((remotionCompleted * 100) / remotionTotal))
+      : 0;
+  const renderProgress =
+    episode.status === "RENDERING" &&
+    episode.current_node === "render.episode" &&
+    episode.render_progress
+      ? episode.render_progress
+      : null;
 
   const lineByShot = useMemo(() => {
     const map = new Map<string, string>();
@@ -150,6 +178,27 @@ export default function EpisodeEditorTab({
     });
     return result;
   }, [shots]);
+
+  const totalTimelineMs = useMemo(
+    () => shots.reduce((sum, shot) => sum + shot.duration_ms, 0),
+    [shots],
+  );
+  const fps =
+    Number((episode.render_spec as Record<string, unknown> | null)?.fps) || 25;
+  const narrationByShotId = useMemo(() => {
+    const texts = new Map((script?.lines ?? []).map((line) => [line.id, line.text]));
+    const result: Record<string, string> = {};
+    shots.forEach((shot) => {
+      const ids = shot.line_ids?.length
+        ? shot.line_ids
+        : [shot.script_line_id];
+      result[shot.id] = ids
+        .map((lineId) => texts.get(lineId) ?? "")
+        .filter(Boolean)
+        .join(" ");
+    });
+    return result;
+  }, [shots, script]);
 
   const load = async () => {
     if (!episode.id) return;
@@ -206,6 +255,27 @@ export default function EpisodeEditorTab({
     }, 3000);
     return () => window.clearInterval(timer);
   }, [remotion?.meta?.status, episode.id]);
+
+  useEffect(() => {
+    setPlayheadMs(0);
+    setIsPlaying(false);
+  }, [episode.output_path, episode.version]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    let frame = 0;
+    let last = 0;
+    const tick = (timestamp: number) => {
+      if (timestamp - last >= 66) {
+        last = timestamp;
+        const video = videoRef.current;
+        if (video) setPlayheadMs(video.currentTime * 1000);
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [isPlaying]);
 
   useEffect(() => {
     if (!selected) return;
@@ -376,19 +446,74 @@ export default function EpisodeEditorTab({
     message.success("已应用到当前镜头的贴图层");
   };
 
+  const seekToMs = (ms: number) => {
+    const clamped = Math.max(0, Math.min(totalTimelineMs, ms));
+    setPlayheadMs(clamped);
+    const video = videoRef.current;
+    if (!video) return;
+    const targetSeconds = clamped / 1000;
+    const maxSeconds =
+      Number.isFinite(video.duration) && video.duration > 0
+        ? Math.max(0, video.duration - 0.05)
+        : targetSeconds;
+    video.currentTime = Math.min(targetSeconds, maxSeconds);
+  };
+
+  const seekToShot = (shot: Shot) => {
+    const start = starts[shot.id] ?? 0;
+    const video = videoRef.current;
+    if (!video) {
+      setPlayheadMs(start);
+      return;
+    }
+    const target = start / 1000 + 0.05;
+    const maxSeconds =
+      Number.isFinite(video.duration) && video.duration > 0
+        ? Math.max(0, video.duration - 0.05)
+        : target;
+    const next = Math.min(target, maxSeconds);
+    video.currentTime = next;
+    setPlayheadMs(next * 1000);
+  };
+
+  const togglePlayback = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      void video.play().catch(() => setIsPlaying(false));
+    } else {
+      video.pause();
+    }
+  };
+
+  const stepShot = (direction: -1 | 1) => {
+    if (!shots.length) return;
+    if (direction > 0) {
+      const next = shots.find(
+        (shot) => (starts[shot.id] ?? 0) > playheadMs + 60,
+      );
+      seekToMs(next ? starts[next.id] : totalTimelineMs);
+      return;
+    }
+    const previous = [...shots]
+      .reverse()
+      .find((shot) => (starts[shot.id] ?? 0) < playheadMs - 60);
+    seekToMs(previous ? starts[previous.id] : 0);
+  };
+
+  const jumpTimeline = (position: "start" | "end") => {
+    seekToMs(position === "start" ? 0 : totalTimelineMs);
+  };
+
   const selectShot = (shot: Shot) => {
-    if (shot.id === selectedId) return;
+    if (shot.id === selectedId) {
+      seekToShot(shot);
+      return;
+    }
     const apply = () => {
       setSelectedId(shot.id);
       setDirty(false);
-      const video = videoRef.current;
-      if (video) {
-        const target = (starts[shot.id] ?? 0) / 1000 + 0.05;
-        video.currentTime = Math.min(
-          target,
-          Math.max(0, (video.duration || target) - 0.05),
-        );
-      }
+      seekToShot(shot);
     };
     if (dirty) {
       modal.confirm({
@@ -577,32 +702,44 @@ export default function EpisodeEditorTab({
             src={api.videoUrl(episode.id, episode.version)}
             controls
             style={{ width: "100%", maxHeight: 560, background: "#111", borderRadius: 8 }}
+            onTimeUpdate={(event) =>
+              setPlayheadMs(event.currentTarget.currentTime * 1000)
+            }
+            onSeeked={(event) =>
+              setPlayheadMs(event.currentTarget.currentTime * 1000)
+            }
+            onPlay={() => setIsPlaying(true)}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => setIsPlaying(false)}
           />
         ) : (
           <Empty description="还没有成片，完成一次渲染后才能预览" />
         )}
       </Card>
 
-      <Card title="镜头时间线" extra={`${shots.length} 个镜头`}>
-        <div className="editor-timeline">
-          {shots.map((shot) => (
-            <button
-              type="button"
-              key={shot.id}
-              className={`editor-shot ${shot.id === selectedId ? "selected" : ""}`}
-              style={{ width: Math.max(88, Math.round(shot.duration_ms / 25)) }}
-              onClick={() => selectShot(shot)}
-            >
-              <span className="editor-shot-index">#{shot.seq}</span>
-              <span className="editor-shot-card">
-                {CARD_LABELS[shot.card_type] ?? shot.card_type}
-              </span>
-              <span className="editor-shot-time">
-                {(shot.duration_ms / 1000).toFixed(1)}s
-              </span>
-            </button>
-          ))}
-        </div>
+      <Card
+        className="timeline-card"
+        title="镜头时间线"
+        extra={
+          <Typography.Text type="secondary">
+            {shots.length} 个镜头 · {formatDuration(totalTimelineMs)}
+          </Typography.Text>
+        }
+      >
+        <ShotTimeline
+          shots={shots}
+          selectedId={selectedId}
+          narrationByShotId={narrationByShotId}
+          currentMs={playheadMs}
+          isPlaying={isPlaying}
+          hasVideo={Boolean(episode.output_path)}
+          fps={fps}
+          onSelect={selectShot}
+          onSeek={seekToMs}
+          onTogglePlay={togglePlayback}
+          onStep={stepShot}
+          onJump={jumpTimeline}
+        />
       </Card>
 
       <Card
@@ -630,6 +767,58 @@ export default function EpisodeEditorTab({
                 : "Remotion 代码需要全部镜头就绪才能渲染；当前只使用 Remotion，不会回退 Playwright。"
             }
           />
+          {remotion?.meta?.status === "generating" && (
+            <div>
+              <Progress
+                percent={remotionTotal > 0 ? remotionPercent : 0}
+                status="active"
+                format={() =>
+                  remotionTotal > 0
+                    ? `${remotionCompleted} / ${remotionTotal}`
+                    : "准备中"
+                }
+              />
+              <Typography.Text type="secondary">
+                {remotionTotal > 0
+                  ? `${REMOTION_PHASE_LABELS[remotionProgress?.phase ?? ""] ?? "生成镜头代码"} · 完成 ${remotionCompleted}/${remotionTotal} 个镜头${
+                      remotionProgress?.failed
+                        ? ` · 失败 ${remotionProgress.failed}`
+                        : ""
+                    }${
+                      remotionProgress?.skipped
+                        ? ` · 缓存复用 ${remotionProgress.skipped}`
+                        : ""
+                    }`
+                  : "正在准备镜头数据，页面每 3 秒自动刷新"}
+              </Typography.Text>
+            </div>
+          )}
+          {renderProgress && (
+            <div>
+              <Progress
+                percent={renderProgress.percent ?? 0}
+                status={renderProgress.phase === "failed" ? "exception" : "active"}
+                format={() =>
+                  `${renderProgress.completed} / ${renderProgress.total}`
+                }
+              />
+              <Typography.Text type="secondary">
+                {RENDER_PHASE_LABELS[renderProgress.phase] ?? "渲染"} · 镜头{" "}
+                {renderProgress.completed}/{renderProgress.total}
+                {renderProgress.failed ? ` · 失败 ${renderProgress.failed}` : ""}
+                {renderProgress.skipped
+                  ? ` · 缓存复用 ${renderProgress.skipped}`
+                  : ""}
+                {renderProgress.phase === "rendering" && renderProgress.current_seq
+                  ? ` · 正在渲染镜头 #${renderProgress.current_seq}${
+                      renderProgress.current_text
+                        ? `：${renderProgress.current_text}`
+                        : ""
+                    }`
+                  : ""}
+              </Typography.Text>
+            </div>
+          )}
           <Space wrap>
             <Button
               type="primary"

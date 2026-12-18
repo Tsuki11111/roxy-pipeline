@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-flash"
     llm_timeout_s: float = 120.0
+    llm_metrics_enabled: bool = True
+    deepseek_thinking_enabled: bool = False
+    deepseek_reasoning_effort: str = "high"
 
     # Image generation (Seedream). IMAGE_PROVIDER=mock can be used when the
     # Ark image model is not enabled.
@@ -117,6 +120,10 @@ class Settings(BaseSettings):
     remotion_web_search_enabled: bool = True
     remotion_web_search_max_images: int = 2
     remotion_web_search_timeout_s: float = 180.0
+    remotion_progress_enabled: bool = True
+    remotion_thinking_enabled: bool = True
+    remotion_reasoning_effort: str = "low"
+    render_progress_enabled: bool = True
     renderer_version: str = "m6.5-black-subtitle"
     asset_storage: str = "local"
     asset_root: str = "./data/assets"

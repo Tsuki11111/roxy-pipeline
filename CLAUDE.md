@@ -19,7 +19,7 @@
 AI 科普视频自动生成 Agent 系统：文章导入 → AI 结构化脚本/润色 → 分镜 → 逐句 TTS/对齐 → Remotion 逐帧渲染 → ffmpeg 拼接（成片由用户自行质检）。
 
 - **个人自用项目**；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守需求文档第 11 章。
-- **当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ M8 多风格视频（16 种可选风格、分镜组固定风格）+ 渲染时 DeepSeek 联网图片搜索已跑通；**质检模块与资产 AI 图片检查已移除（2026-12-17），渲染完成直接进入 `READY`，由用户自行质检**；**Remotion 统一卡片组件已移除（2026-12-17），画面文字按当前视频风格指南原生融入画面**；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
+- **当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一生产渲染器）+ M8 多风格视频（16 种可选风格、分镜组固定风格）+ 渲染时 DeepSeek 联网图片搜索已跑通；**质检模块与资产 AI 图片检查已移除（2026-12-17），渲染完成直接进入 `READY`，由用户自行质检**；**Remotion 统一卡片组件已移除（2026-12-17），画面文字按当前视频风格指南原生融入画面**；**概览页已加 DeepSeek 缓存命中率实时仪表盘（2026-12-17，Redis 统计本期/全站命中率与最近调用）**；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 - **GitHub**：<https://github.com/Tsuki11111/roxy-pipeline>（Public）。
 - **仓库不包含**：`.env`、洛琪希参考图/立绘、`tmp/`、私有 character pack。
 
@@ -39,6 +39,7 @@ AI 科普视频自动生成 Agent 系统：文章导入 → AI 结构化脚本/�
 - **先跑通再优化**；但状态机幂等、缓存键、渲染确定性这些地基不能省。
 - **任何 Key / Token 只进本地 `.env`**；不要写进文档、代码、提交信息或聊天回复。
 - **公开仓库**：不提交未授权的角色图、BGM、字体；默认用 placeholder 素材。
+- **前端杜绝滥用圆角**：时间线、剪辑器、工具栏、片段等工具型 UI 用直角（`border-radius: 0`）；不要默认给卡片、按钮、片段套大圆角或胶囊形。
 - **不删除 / 覆盖用户已有文件**；改动前先读。
 
 ---
@@ -62,7 +63,7 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 
 ### 3. 模型路由
 
-- 文本/代码主模型：DeepSeek `deepseek-flash`（当前 Key 只开放这个模型）。
+- 文本/代码主模型：DeepSeek `deepseek-flash`（当前 Key 只开放这个模型）；全局默认传 `thinking: {"type": "disabled"}` 关闭思考过程（`DEEPSEEK_THINKING_ENABLED=false`，设为 true 可恢复，reasoning tokens 会计入 completion_tokens）。**Remotion codegen 单独默认开启思考并使用 `reasoning_effort=low`**（`REMOTION_THINKING_ENABLED=true`、`REMOTION_REASONING_EFFORT=low`，只覆盖 Remotion 这一路；关闭思考会明显降低画面质量，可设 false 换速度/更低输出 token）。
 - 豆包 Pro：仅备选/A-B，不阻塞主流程。
 - 图像素材：火山方舟 Seedream 5.0 Pro，生成候选后**人工筛选、固定资产化**；仅限原创角色/背景/装饰，洛琪希会被版权过滤，不能 AI 复刻。文本→素材规划由 `app/agents/asset/` 的 Asset Agent 用 DeepSeek + `reuse_key` 复用，缺失才生成，Prompt 在 `prompts/asset/`。
 - 质检：质检模块（规则 + DeepSeek 多模态视频质检）与资产 AI 图片检查已于 2026-12-17 移除，成片和素材由用户自行检查；不要再新增视觉质检模型或 `review` 表/QC 状态。
@@ -96,6 +97,7 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 - 风格约束：按每个镜头所属分镜组的风格指南（`prompts/remotion/styles/<id>.md`）执行配色/材质/线条/图形/动效；同一分镜组内保持统一，不同分镜组可混用所选风格；除所选风格自身的标志性视觉外，禁止与内容无关的赛博霓虹、故障扫描线、机器人装饰。
 - 字幕：由 Python 生成 Root 时统一叠加 `SubtitleTrack`（句级 chunks、镜头内相对时间），生成代码不画字幕；字幕层变化要提升 `renderer_version` 失效镜头缓存。
 - 画面长段文本由生成代码直接按当前风格绘制（JSX/SVG 文字 + 该风格的材质/排版），Python 只叠加底部字幕；文本长度和分段由模型决定，优先直接用 `narration`/`card.text` 的长段，不得扩写原文。`PaperCard`/`TerminalCard`/`Card`/`Label`/`Caption`/`Board` 禁止用于新镜头（生成服务会拦截）。
+- 字体：模板与生成代码的 `fontFamily` 只能用从 `../theme` 导入的 `FONT_FAMILY`（无衬线）、`FONT_SERIF`（衬线）或 `FONT_MONO`（等宽/像素感），禁止自写 `"Noto Sans SC"`、`system-ui` 等字体栈。镜像内 `infra/remotion/fonts.conf` 强制通用字族优先简体中文字形（Noto CJK SC），避免回落到日文字形出现“复”“门”等错字；改模板或字体配置后必须重建镜像。
 - 改动 `infra/remotion/template/` 后必须重建镜像，否则沙箱仍用旧组件。
 - 许可：个人/非商业免费；商用需 Remotion 授权，本项目保持个人非商业。镜像 `roxy-remotion:4.0.539` 由 `infra/remotion/Dockerfile` 构建。
 

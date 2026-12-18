@@ -11,6 +11,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.core.config import get_settings
 from app.providers.llm import LLMClient
+from app.providers.llm_metrics import llm_episode_scope
 from app.agents.storyboard.grammar import (
     CARD_TYPES,
     DEFAULT_CARD_STYLES,
@@ -162,12 +163,13 @@ def build_storyboard_graph(
                 catalog=catalog_text(assets),
                 previous=_previous_summary(shots),
             )
-            raw = await llm.chat_json(
-                system_prompt,
-                prompt,
-                temperature=0.4,
-                max_tokens=max(2000, len(section_lines) * 220),
-            )
+            with llm_episode_scope(state.get("episode_id")):
+                raw = await llm.chat_json(
+                    system_prompt,
+                    prompt,
+                    temperature=0.4,
+                    max_tokens=max(2000, len(section_lines) * 220),
+                )
             raw_shots = raw.get("shots")
             by_seq = {int(line["seq"]): line for line in section_lines}
             groups: list[tuple[dict, list[dict]]] = []

@@ -23,7 +23,9 @@ from app.models.core import (
     Shot,
     ShotLine,
 )
-from app.schemas.core import EpisodeCreate, EpisodeRead
+from app.providers.llm_metrics import get_cache_metrics
+from app.render.progress import get_render_progress
+from app.schemas.core import EpisodeCacheMetricsRead, EpisodeCreate, EpisodeRead
 
 router = APIRouter(prefix="/api/v1/episodes", tags=["episodes"])
 
@@ -98,11 +100,25 @@ async def delete_episode(
 async def get_episode(
     episode_id: str,
     session: AsyncSession = Depends(get_session),
-) -> Episode:
+) -> dict:
     episode = await session.get(Episode, episode_id)
     if episode is None:
         raise HTTPException(status_code=404, detail="episode not found")
-    return episode
+    data = EpisodeRead.model_validate(episode).model_dump()
+    if episode.current_node == "render.episode":
+        data["render_progress"] = await get_render_progress(episode_id)
+    return data
+
+
+@router.get("/{episode_id}/cache-metrics", response_model=EpisodeCacheMetricsRead)
+async def get_episode_cache_metrics(
+    episode_id: str,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    episode = await session.get(Episode, episode_id)
+    if episode is None:
+        raise HTTPException(status_code=404, detail="episode not found")
+    return await get_cache_metrics(episode_id)
 
 
 @router.get("/{episode_id}/video")

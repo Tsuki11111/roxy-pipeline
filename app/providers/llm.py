@@ -17,6 +17,7 @@ from json_repair import repair_json
 from PIL import Image
 
 from app.core.config import get_settings
+from app.providers.llm_metrics import record_llm_cache_usage
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,18 @@ class DeepSeekClient:
         self.base_url = (base_url or settings.deepseek_base_url).rstrip("/")
         self.model = model or settings.deepseek_model
         self.timeout_s = timeout_s or settings.llm_timeout_s
+        self.thinking_enabled = bool(settings.deepseek_thinking_enabled)
+        self.reasoning_effort = settings.deepseek_reasoning_effort or None
+
+    def _thinking_param(self) -> dict:
+        param: dict = {
+            "thinking": {
+                "type": "enabled" if self.thinking_enabled else "disabled"
+            }
+        }
+        if self.thinking_enabled and self.reasoning_effort:
+            param["reasoning_effort"] = self.reasoning_effort
+        return param
 
     async def chat_json(
         self,
@@ -154,6 +167,7 @@ class DeepSeekClient:
             "max_tokens": max_tokens,
             "response_format": {"type": "json_object"},
             "stream": False,
+            **self._thinking_param(),
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -223,16 +237,20 @@ class DeepSeekClient:
 
             usage = data.get("usage") or {}
             hit, miss, hit_rate = _cache_usage(usage)
+            latency_ms = int((time.perf_counter() - started) * 1000)
             logger.info(
                 "llm model=%s latency_ms=%d prompt_tokens=%s completion_tokens=%s "
                 "cache_hit_tokens=%s cache_miss_tokens=%s cache_hit_rate=%s",
                 self.model,
-                (time.perf_counter() - started) * 1000,
+                latency_ms,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
                 hit,
                 miss,
                 hit_rate,
+            )
+            await record_llm_cache_usage(
+                "chat", self.model, usage, latency_ms=latency_ms
             )
             return result
 
@@ -267,6 +285,7 @@ class DeepSeekClient:
             "max_tokens": max_tokens,
             "tools": [{"type": "deepseek_web_search"}],
             "stream": False,
+            **self._thinking_param(),
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -328,12 +347,13 @@ class DeepSeekClient:
             usage = data.get("usage") or {}
             tool_usage = usage.get("server_tool_use") or {}
             hit, miss, hit_rate = _cache_usage(usage)
+            latency_ms = int((time.perf_counter() - started) * 1000)
             logger.info(
                 "llm-web-search model=%s latency_ms=%d prompt_tokens=%s "
                 "completion_tokens=%s cache_hit_tokens=%s cache_miss_tokens=%s "
                 "cache_hit_rate=%s tool_search=%s tool_image_search=%s",
                 self.model,
-                (time.perf_counter() - started) * 1000,
+                latency_ms,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
                 hit,
@@ -341,6 +361,9 @@ class DeepSeekClient:
                 hit_rate,
                 tool_usage.get("tool_search"),
                 tool_usage.get("tool_image_search"),
+            )
+            await record_llm_cache_usage(
+                "web_search", self.model, usage, latency_ms=latency_ms
             )
             return result
 
@@ -380,6 +403,7 @@ class DeepSeekClient:
             "max_tokens": max_tokens,
             "response_format": {"type": "json_object"},
             "stream": False,
+            **self._thinking_param(),
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -438,18 +462,22 @@ class DeepSeekClient:
 
             usage = data.get("usage") or {}
             hit, miss, hit_rate = _cache_usage(usage)
+            latency_ms = int((time.perf_counter() - started) * 1000)
             logger.info(
                 "llm-vision model=%s images=%d latency_ms=%d "
                 "prompt_tokens=%s completion_tokens=%s cache_hit_tokens=%s "
                 "cache_miss_tokens=%s cache_hit_rate=%s",
                 self.model,
                 len(image_paths),
-                (time.perf_counter() - started) * 1000,
+                latency_ms,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
                 hit,
                 miss,
                 hit_rate,
+            )
+            await record_llm_cache_usage(
+                "vision", self.model, usage, latency_ms=latency_ms
             )
             return result
 
