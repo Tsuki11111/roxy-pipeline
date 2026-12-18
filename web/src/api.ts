@@ -9,7 +9,10 @@ import type {
   EpisodeCacheMetrics,
   EpisodeStyleState,
   ModelConfig,
+  ModelListResult,
   ProfilePayload,
+  ProviderProbePayload,
+  ProviderTestResult,
   ScriptRead,
   ScriptOptimizeResponse,
   Series,
@@ -371,4 +374,24 @@ export const api = {
       `/api/v1/model-config/image/profiles/${encodeURIComponent(id)}/duplicate`,
       { method: "POST" },
     ),
+  testLlmProfile: (payload: ProviderProbePayload) =>
+    request<ProviderTestResult>("/api/v1/model-config/llm/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listLlmModels: (payload: ProviderProbePayload) =>
+    request<ModelListResult>("/api/v1/model-config/llm/models", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  testImageProfile: (payload: ProviderProbePayload) =>
+    request<ProviderTestResult>("/api/v1/model-config/image/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listImageModels: (payload: ProviderProbePayload) =>
+    request<ModelListResult>("/api/v1/model-config/image/models", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

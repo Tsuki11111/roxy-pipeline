@@ -315,7 +315,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 详情页「剪辑」tab 是分镜时间线编辑器：成片预览 + 深色剪辑软件风格时间线 + 视觉属性面板。时间线含走带控制（播放/暂停、上一镜/下一镜、首尾）、`HH:MM:SS:FF` 时间码、缩放与「适应」、时间刻度尺、V1 画面轨 / A1 台词轨、与预览同步的可拖动播放头；点击/拖动刻度或轨道空白 seek，点击片段选择镜头并跳到镜头起点；片段按卡片类型着色，缩小时自动简化文字。可改卡片类型/文案、角色立绘/位置、背景、动作和入场方向，保存后只重渲染受影响镜头。
 - 详情页「风格」tab 在脚本确认后可从 16 种视频风格中多选，并为每个分镜组固定一种风格；同一视频可混用多种风格。切换时只重生成受影响分镜组的 Remotion 代码并自动重渲染。
 - 「镜头属性」顶部可直接写修改说明交给 Remotion Agent，只重生成当前镜头代码并自动重渲染。
-- 模型配置页（CC Switch 风格）分「文本 / Remotion」「图像生成」两个 Tab，用供应商列表管理多套配置：每行显示名称、类型、Base URL、模型与 Key 掩码，支持「启用」「编辑」「复制」「删除」，右上角「添加供应商」弹窗配置（文本支持 DeepSeek 官方 / 火山方舟 / 自定义 OpenAI 兼容，图像支持 Seedream / 自定义 OpenAI 兼容 / Mock）。多套配置保存在 `data/model_profiles.json`，点击「启用」后写入本地 `.env` 并即时生效（API 与 worker 后续任务自动重新读取，无需重启）；API Key 只显示末四位掩码，编辑时留空保持原值；当前使用中的配置不可删除；联网图片搜索仅在文本启用 DeepSeek 时可用；TTS 固定本地 IndexTTS2 只读。接口：`GET /api/v1/model-config`、`POST/PUT/DELETE /api/v1/model-config/{llm|image}/profiles[/{id}]`、`POST .../{id}/activate`、`POST .../{id}/duplicate`。
+- 模型配置页（CC Switch 风格）分「文本 / Remotion」「图像生成」两个 Tab，用供应商列表管理多套配置：每行显示名称、类型、Base URL、模型与 Key 掩码，支持「启用」「测试」「编辑」「复制」「删除」，右上角「添加供应商」弹窗配置（文本支持 DeepSeek 官方 / 火山方舟 / 自定义 OpenAI 兼容，图像支持 Seedream / 自定义 OpenAI 兼容 / Mock）。弹窗支持「测试连接」验证 API Key 与连通性，以及「获取模型列表」（调用 `{Base URL}/models`，可搜索选择并自动填入模型名）；列表行的测试按钮也可直接验证已保存配置。多套配置保存在 `data/model_profiles.json`，点击「启用」后写入本地 `.env` 并即时生效（API 与 worker 后续任务自动重新读取，无需重启）；API Key 只显示末四位掩码，编辑时留空保持原值；当前使用中的配置不可删除；联网图片搜索仅在文本启用 DeepSeek 时可用；TTS 固定本地 IndexTTS2 只读。接口：`GET /api/v1/model-config`、`POST/PUT/DELETE /api/v1/model-config/{llm|image}/profiles[/{id}]`、`POST .../{id}/activate`、`POST .../{id}/duplicate`、`POST /api/v1/model-config/{llm|image}/test`、`POST .../models`。
 - 资产库支持按文稿生成素材、审批/拒绝、删除、单张导出，以及勾选/全部导出 ZIP（原图 + `manifest.json` 元数据）；页头「导入」可重新导入导出的 ZIP（按 `reuse_key` 跳过已存在项）；删除时只清理 `data/assets` 下无其他记录引用的文件，角色包等库外文件保留。表格展示缩略图，点击缩略图或「预览」可打开大图并查看类型、尺寸、来源、reuse_key、来源链接/许可、Prompt 与文件路径。
 - 渲染时联网搜索到的网络图片以 `type=web_image`、`source=web_search`、`CANDIDATE` 状态出现在资产库；弹窗展示来源页面与许可信息，可在发布前审核/拒绝。
 - 渲染完成后直接进入 READY，成片由用户在详情页自行预览/检查，再生成发布包或发布。
@@ -416,7 +416,7 @@ Celery/Redis worker 已在快速开始中给出启动命令；Web 控制台见�
 | TTS | `TTS_PROVIDER=indextts2` + `data/assets/voice/indextts2/` | ✅ 本地 IndexTTS2 zero-shot（不在模型配置页切换） |
 | 对齐 | `ALIGN_LEVEL=sentence`（默认）/ `char` + `ALIGN_MODEL_DIR` | ✅ 默认句级；字级可选 |
 
-- 模型配置页（Web 侧栏「模型配置」，接口前缀 `/api/v1/model-config`）以供应商列表管理多套配置，保存到 `data/model_profiles.json`；点击「启用」时把该配置写入本地 `.env`，API 与 Celery worker 的后续任务按 `.env` 的 mtime 自动热加载，无需重启；API Key 只写不读回明文。
+- 模型配置页（Web 侧栏「模型配置」，接口前缀 `/api/v1/model-config`）以供应商列表管理多套配置，保存到 `data/model_profiles.json`；点击「启用」时把该配置写入本地 `.env`，API 与 Celery worker 的后续任务按 `.env` 的 mtime 自动热加载，无需重启；API Key 只写不读回明文。`/test` 在 `/models` 不可用时对 LLM 退回 `max_tokens=1` 的最小对话请求验证连接；`/models` 读取 `{Base URL}/models` 并解析 `data[].id`。
 - 非 DeepSeek 供应商走标准 OpenAI 兼容协议，不发送 DeepSeek 特有的 `thinking` 与 `response_format: json_object`；联网图片搜索 `deepseek_web_search` 仅在 `LLM_PROVIDER=deepseek` 时可用，其他供应商自动跳过。
 
 - DeepSeek Base URL：`https://api.deepseek.com`

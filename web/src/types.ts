@@ -229,6 +229,23 @@ export interface ProfilePayload {
   api_key?: string | null;
 }
 
+export interface ProviderProbePayload {
+  profile_id?: string | null;
+  kind: string;
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface ModelListResult {
+  models: string[];
+}
+
 export interface AssetAgentItem {
   status: "reused" | "existing_candidate" | "generated";
   asset: Asset;

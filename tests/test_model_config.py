@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -513,3 +514,345 @@ async def test_web_image_search_skips_non_deepseek_provider(tmp_path):
         timeout_s=10,
     )
     assert result == []
+
+
+class FakeHTTPResponse:
+    def __init__(self, status_code: int = 200, payload=None, text: str = ""):
+        self.status_code = status_code
+        self._payload = payload
+        self.text = text or (
+            json.dumps(payload, ensure_ascii=False) if payload is not None else ""
+        )
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("invalid json")
+        return self._payload
+
+
+def _install_fake_httpx(monkeypatch, *, get_response=None, post_response=None):
+    calls: list[dict] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None, **kwargs):
+            calls.append({"method": "GET", "url": url, "headers": headers or {}})
+            if isinstance(get_response, Exception):
+                raise get_response
+            return get_response
+
+        async def post(self, url, headers=None, json=None, **kwargs):
+            calls.append(
+                {
+                    "method": "POST",
+                    "url": url,
+                    "headers": headers or {},
+                    "json": json,
+                }
+            )
+            if isinstance(post_response, Exception):
+                raise post_response
+            return post_response or FakeHTTPResponse(
+                500, {"error": {"message": "unexpected"}}
+            )
+
+    monkeypatch.setattr(model_config_route.httpx, "AsyncClient", FakeAsyncClient)
+    return calls
+
+
+async def test_list_models_uses_saved_key_and_sorts_unique(
+    client, isolated_env, monkeypatch
+):
+    calls = _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(
+            200,
+            {
+                "data": [
+                    {"id": "deepseek-v4-pro"},
+                    {"id": "deepseek-flash"},
+                    {"id": "deepseek-flash"},
+                ]
+            },
+        ),
+    )
+    response = await client.post(
+        "/api/v1/model-config/llm/models",
+        json={
+            "profile_id": "llm-deepseek",
+            "kind": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"models": ["deepseek-flash", "deepseek-v4-pro"]}
+    assert calls[0]["method"] == "GET"
+    assert calls[0]["url"] == "https://api.deepseek.com/models"
+    assert calls[0]["headers"]["Authorization"] == "Bearer sk-deepseek-secret-123456"
+    assert "sk-deepseek-secret" not in response.text
+
+
+async def test_list_models_with_draft_key_and_errors(client, isolated_env, monkeypatch):
+    calls = _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(
+            200, {"models": [{"name": "qwen2.5"}, "llama3"]}
+        ),
+    )
+    response = await client.post(
+        "/api/v1/model-config/llm/models",
+        json={
+            "kind": "openai_compatible",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "",
+            "api_key": "sk-draft-1234",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"models": ["llama3", "qwen2.5"]}
+    assert calls[0]["url"] == "http://127.0.0.1:11434/v1/models"
+    assert calls[0]["headers"]["Authorization"] == "Bearer sk-draft-1234"
+
+    _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(
+            401, {"error": {"message": "Authentication Fails"}}
+        ),
+    )
+    response = await client.post(
+        "/api/v1/model-config/llm/models",
+        json={
+            "profile_id": "llm-deepseek",
+            "kind": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 400
+    assert "API Key 认证失败" in response.json()["detail"]
+    assert "sk-deepseek-secret" not in response.text
+
+    response = await client.post(
+        "/api/v1/model-config/llm/models",
+        json={
+            "kind": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 422
+
+
+async def test_test_connection_success_and_auth_failure(
+    client, isolated_env, monkeypatch
+):
+    calls = _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(
+            200, {"data": [{"id": "deepseek-flash"}, {"id": "deepseek-v4-pro"}]}
+        ),
+    )
+    response = await client.post(
+        "/api/v1/model-config/llm/test",
+        json={
+            "profile_id": "llm-deepseek",
+            "kind": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "message": "连接成功：API Key 有效，获取到 2 个模型",
+    }
+    assert calls[0]["headers"]["Authorization"] == "Bearer sk-deepseek-secret-123456"
+
+    _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(
+            401, {"error": {"message": "Authentication Fails"}}
+        ),
+    )
+    response = await client.post(
+        "/api/v1/model-config/llm/test",
+        json={
+            "profile_id": "llm-deepseek",
+            "kind": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is False
+    assert "API Key 认证失败" in body["message"]
+    assert "sk-deepseek-secret" not in response.text
+
+    response = await client.post(
+        "/api/v1/model-config/llm/test",
+        json={
+            "kind": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.json() == {"ok": False, "message": "未配置 API Key"}
+
+
+async def test_test_connection_falls_back_to_chat_ping(
+    client, isolated_env, monkeypatch
+):
+    calls = _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(404, {"error": {"message": "not found"}}),
+        post_response=FakeHTTPResponse(
+            200,
+            {
+                "choices": [
+                    {"message": {"content": "pong"}, "finish_reason": "stop"}
+                ]
+            },
+        ),
+    )
+    response = await client.post(
+        "/api/v1/model-config/llm/test",
+        json={
+            "profile_id": "llm-deepseek",
+            "kind": "deepseek",
+            "base_url": "https://api.deepseek.com",
+            "model": "deepseek-flash",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert "响应正常" in body["message"]
+    assert [call["method"] for call in calls] == ["GET", "POST"]
+    assert calls[1]["url"] == "https://api.deepseek.com/chat/completions"
+    assert calls[1]["json"]["model"] == "deepseek-flash"
+    assert calls[1]["json"]["max_tokens"] == 1
+    assert calls[1]["json"]["messages"] == [{"role": "user", "content": "ping"}]
+    assert calls[1]["json"]["thinking"] == {"type": "disabled"}
+    assert calls[1]["headers"]["Authorization"] == "Bearer sk-deepseek-secret-123456"
+
+    calls = _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(404, {"error": {"message": "not found"}}),
+    )
+    response = await client.post(
+        "/api/v1/model-config/llm/test",
+        json={
+            "kind": "openai_compatible",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.json()["ok"] is False
+    assert "不支持 /models" in response.json()["message"]
+    assert [call["method"] for call in calls] == ["GET"]
+
+
+async def test_image_probe_uses_shared_ark_credentials_and_mock(
+    client, isolated_env, monkeypatch
+):
+    calls = _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(
+            200,
+            {
+                "data": [
+                    {"id": "doubao-seedream-5-0-pro-260628"},
+                    {"id": "doubao-seed-1-6"},
+                ]
+            },
+        ),
+    )
+    response = await client.post(
+        "/api/v1/model-config/image/models",
+        json={
+            "profile_id": "image-ark",
+            "kind": "ark",
+            "base_url": "",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["models"] == [
+        "doubao-seed-1-6",
+        "doubao-seedream-5-0-pro-260628",
+    ]
+    assert calls[0]["url"] == "https://ark.cn-beijing.volces.com/api/v3/models"
+    assert calls[0]["headers"]["Authorization"] == "Bearer ark-secret-key-abcdef"
+
+    response = await client.post(
+        "/api/v1/model-config/image/test",
+        json={
+            "profile_id": "image-ark",
+            "kind": "ark",
+            "base_url": "",
+            "model": "doubao-seedream-5-0-pro-260628",
+            "api_key": None,
+        },
+    )
+    assert response.json()["ok"] is True
+
+    response = await client.post(
+        "/api/v1/model-config/image/test",
+        json={"kind": "mock", "base_url": "", "model": "mock", "api_key": None},
+    )
+    assert response.json() == {
+        "ok": True,
+        "message": "Mock 占位不调用外部服务，无需测试",
+    }
+
+
+async def test_image_openai_compatible_models_and_bad_url(
+    client, isolated_env, monkeypatch
+):
+    calls = _install_fake_httpx(
+        monkeypatch,
+        get_response=FakeHTTPResponse(200, {"data": [{"id": "flux-pro"}]}),
+    )
+    response = await client.post(
+        "/api/v1/model-config/image/models",
+        json={
+            "kind": "openai_compatible",
+            "base_url": "http://img.local/v1",
+            "model": "",
+            "api_key": "img-key-9999",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"models": ["flux-pro"]}
+    assert calls[0]["url"] == "http://img.local/v1/models"
+    assert calls[0]["headers"]["Authorization"] == "Bearer img-key-9999"
+
+    response = await client.post(
+        "/api/v1/model-config/llm/test",
+        json={
+            "kind": "openai_compatible",
+            "base_url": "ftp://bad.example/v1",
+            "model": "",
+            "api_key": None,
+        },
+    )
+    assert response.status_code == 422

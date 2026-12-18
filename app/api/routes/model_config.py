@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, HTTPException
 
 from app.core import config as config_module
@@ -23,10 +24,14 @@ from app.core.config import (
     normalize_provider_id,
 )
 from app.schemas.core import (
+    ImageProbePayload,
     ImageProfilePayload,
+    LlmProbePayload,
     LlmProfilePayload,
     ModelConfigRead,
+    ModelListResult,
     ProviderProfileRead,
+    ProviderTestResult,
 )
 
 router = APIRouter(prefix="/api/v1/model-config", tags=["model-config"])
@@ -556,10 +561,232 @@ def _duplicate_profile(side: Side, profile_id: str) -> ModelConfigRead:
     return _build_config(store, settings)
 
 
+def _resolve_probe(
+    side: Side, payload: LlmProbePayload | ImageProbePayload
+) -> tuple[str, str, str, str]:
+    store, settings = _load_state()
+    kind = payload.kind
+    base_url = _clean(payload.base_url, "Base URL")
+    model = _clean(payload.model, "模型名")
+    api_key = (
+        _clean(payload.api_key, "API Key")
+        if payload.api_key and payload.api_key.strip()
+        else ""
+    )
+    if side == "image":
+        if kind == "ark":
+            _require_url(settings.ark_base_url, "火山方舟 Base URL")
+            return kind, settings.ark_base_url.rstrip("/"), model, settings.ark_api_key
+        if kind == "mock":
+            return kind, "", "mock", ""
+    stored_key = ""
+    if payload.profile_id:
+        profile = next(
+            (
+                item
+                for item in store[side]["profiles"]
+                if item["id"] == payload.profile_id
+            ),
+            None,
+        )
+        if profile is None:
+            raise HTTPException(status_code=404, detail="供应商配置不存在")
+        if profile["kind"] == kind:
+            stored_key = profile.get("api_key", "")
+            if not base_url:
+                base_url = profile.get("base_url", "")
+            if not model:
+                model = profile.get("model", "")
+    api_key = api_key or stored_key
+    _require_url(base_url, "Base URL")
+    return kind, base_url.rstrip("/"), model, api_key
+
+
+def _key_required(side: Side, kind: str) -> bool:
+    if side == "llm":
+        return kind in {"deepseek", "ark"}
+    return kind == "ark"
+
+
+def _probe_headers(api_key: str) -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
+
+
+def _provider_error_message(response: httpx.Response) -> str:
+    detail = ""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        error = body.get("error")
+        if isinstance(error, dict):
+            detail = str(error.get("message") or error.get("code") or "")
+        elif isinstance(error, str):
+            detail = error
+        if not detail:
+            detail = str(body.get("message") or body.get("detail") or "")
+    if not detail:
+        detail = response.text.strip()[:200]
+    return detail[:300]
+
+
+def _extract_models(payload: Any) -> list[str]:
+    if isinstance(payload, dict):
+        items = payload.get("data")
+        if not isinstance(items, list):
+            items = payload.get("models")
+    elif isinstance(payload, list):
+        items = payload
+    else:
+        items = []
+    models: list[str] = []
+    seen: set[str] = set()
+    for item in items or []:
+        model_id: object = None
+        if isinstance(item, str):
+            model_id = item
+        elif isinstance(item, dict):
+            model_id = item.get("id") or item.get("name") or item.get("model")
+        if isinstance(model_id, str):
+            cleaned = model_id.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                models.append(cleaned)
+    return sorted(models, key=str.lower)
+
+
+async def _request_models(
+    base_url: str, api_key: str
+) -> tuple[int | None, list[str], str]:
+    url = f"{base_url.rstrip('/')}/models"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(url, headers=_probe_headers(api_key))
+    except httpx.TimeoutException:
+        return None, [], "请求超时，请检查 Base URL 或网络连接"
+    except httpx.HTTPError as exc:
+        return None, [], f"网络请求失败：{str(exc)[:200]}"
+    if response.status_code == 200:
+        try:
+            payload = response.json()
+        except ValueError:
+            return None, [], "模型列表响应不是合法 JSON"
+        return 200, _extract_models(payload), ""
+    if response.status_code in {401, 403}:
+        return (
+            response.status_code,
+            [],
+            f"API Key 认证失败（HTTP {response.status_code}）："
+            f"{_provider_error_message(response)}",
+        )
+    return (
+        response.status_code,
+        [],
+        f"HTTP {response.status_code}：{_provider_error_message(response)}",
+    )
+
+
+async def _ping_chat_completion(
+    kind: str, base_url: str, model: str, api_key: str
+) -> tuple[bool, str]:
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": "ping"}],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": False,
+    }
+    if kind == "deepseek":
+        body["thinking"] = {"type": "disabled"}
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = _probe_headers(api_key)
+    headers["Content-Type"] = "application/json"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(url, headers=headers, json=body)
+    except httpx.TimeoutException:
+        return False, "请求超时，请检查 Base URL 或网络连接"
+    except httpx.HTTPError as exc:
+        return False, f"网络请求失败：{str(exc)[:200]}"
+    if response.status_code == 200:
+        return True, f"连接成功：模型「{model}」响应正常"
+    if response.status_code in {401, 403}:
+        return (
+            False,
+            f"API Key 认证失败（HTTP {response.status_code}）："
+            f"{_provider_error_message(response)}",
+        )
+    return False, f"HTTP {response.status_code}：{_provider_error_message(response)}"
+
+
+async def _test_provider(
+    side: Side, payload: LlmProbePayload | ImageProbePayload
+) -> ProviderTestResult:
+    kind, base_url, model, api_key = _resolve_probe(side, payload)
+    if side == "image" and kind == "mock":
+        return ProviderTestResult(ok=True, message="Mock 占位不调用外部服务，无需测试")
+    if _key_required(side, kind) and not api_key:
+        return ProviderTestResult(ok=False, message="未配置 API Key")
+    status, models, error = await _request_models(base_url, api_key)
+    if status == 200:
+        count_text = f"获取到 {len(models)} 个模型" if models else "模型列表为空"
+        key_text = "API Key 有效，" if api_key else ""
+        return ProviderTestResult(
+            ok=True, message=f"连接成功：{key_text}{count_text}"
+        )
+    if side == "llm" and status in {404, 405}:
+        if model:
+            ok, message = await _ping_chat_completion(kind, base_url, model, api_key)
+            return ProviderTestResult(ok=ok, message=message)
+        return ProviderTestResult(
+            ok=False,
+            message="该服务不支持 /models 接口，请填写模型名后重新测试",
+        )
+    return ProviderTestResult(ok=False, message=error or "连接失败")
+
+
+async def _list_models(
+    side: Side, payload: LlmProbePayload | ImageProbePayload
+) -> ModelListResult:
+    kind, base_url, _model, api_key = _resolve_probe(side, payload)
+    if side == "image" and kind == "mock":
+        raise HTTPException(status_code=422, detail="Mock 占位不需要获取模型列表")
+    if _key_required(side, kind) and not api_key:
+        raise HTTPException(status_code=422, detail="未配置 API Key")
+    status, models, error = await _request_models(base_url, api_key)
+    if status != 200:
+        raise HTTPException(status_code=400, detail=error or "获取模型列表失败")
+    return ModelListResult(models=models)
+
+
 @router.get("", response_model=ModelConfigRead)
 async def get_model_config() -> ModelConfigRead:
     store, settings = _load_state()
     return _build_config(store, settings)
+
+
+@router.post("/llm/test", response_model=ProviderTestResult)
+async def test_llm_profile(payload: LlmProbePayload) -> ProviderTestResult:
+    return await _test_provider("llm", payload)
+
+
+@router.post("/llm/models", response_model=ModelListResult)
+async def list_llm_models(payload: LlmProbePayload) -> ModelListResult:
+    return await _list_models("llm", payload)
+
+
+@router.post("/image/test", response_model=ProviderTestResult)
+async def test_image_profile(payload: ImageProbePayload) -> ProviderTestResult:
+    return await _test_provider("image", payload)
+
+
+@router.post("/image/models", response_model=ModelListResult)
+async def list_image_models(payload: ImageProbePayload) -> ModelListResult:
+    return await _list_models("image", payload)
 
 
 @router.post("/llm/profiles", response_model=ModelConfigRead)

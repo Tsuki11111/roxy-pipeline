@@ -13,16 +13,26 @@ import {
   Typography,
 } from "antd";
 import {
+  CheckCircleFilled,
   CheckOutlined,
+  CloseCircleFilled,
+  CloudDownloadOutlined,
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
+  ThunderboltOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
-import type { ModelConfig, ProfilePayload, ProviderProfile } from "../types";
+import type {
+  ModelConfig,
+  ProfilePayload,
+  ProviderProbePayload,
+  ProviderProfile,
+  ProviderTestResult,
+} from "../types";
 
 type Side = "llm" | "image";
 
@@ -107,6 +117,10 @@ function badgeChar(name: string): string {
   return name.trim().slice(0, 1).toUpperCase() || "?";
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export default function ModelConfigPage() {
   const { message, modal } = App.useApp();
   const [form] = Form.useForm<ProfileFormValues>();
@@ -118,13 +132,18 @@ export default function ModelConfigPage() {
   const [formKind, setFormKind] = useState("deepseek");
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
+  const modelValue = Form.useWatch("model", form) as string | undefined;
 
   const load = async () => {
     setLoading(true);
     try {
       setConfig(await api.getModelConfig());
     } catch (error) {
-      message.error(String(error));
+      message.error(errorText(error));
     } finally {
       setLoading(false);
     }
@@ -146,10 +165,16 @@ export default function ModelConfigPage() {
   const showModel = !isMock;
   const showApiKey = showBaseUrl;
 
+  const resetProbeState = () => {
+    setModels([]);
+    setTestResult(null);
+  };
+
   const openCreate = () => {
     const preset = presets[0];
     setEditing(null);
     setFormKind(preset.value);
+    resetProbeState();
     form.resetFields();
     form.setFieldsValue({
       name: preset.defaults.name,
@@ -164,6 +189,7 @@ export default function ModelConfigPage() {
   const openEdit = (profile: ProviderProfile) => {
     setEditing(profile);
     setFormKind(profile.kind);
+    resetProbeState();
     form.resetFields();
     form.setFieldsValue({
       name: profile.name,
@@ -177,6 +203,7 @@ export default function ModelConfigPage() {
 
   const handleKindChange = (value: string) => {
     setFormKind(value);
+    resetProbeState();
     if (editing) return;
     const preset = presets.find((item) => item.value === value);
     if (!preset) return;
@@ -186,6 +213,16 @@ export default function ModelConfigPage() {
       model: preset.defaults.model,
     });
   };
+
+  const buildProbePayload = (
+    values: Partial<ProfileFormValues>,
+  ): ProviderProbePayload => ({
+    profile_id: editing?.id ?? null,
+    kind: values.kind ?? formKind,
+    base_url: values.base_url ?? "",
+    model: (values.model ?? "").trim(),
+    api_key: values.api_key?.trim() ? values.api_key.trim() : null,
+  });
 
   const submit = async () => {
     const values = await form.validateFields().catch(() => null);
@@ -210,9 +247,84 @@ export default function ModelConfigPage() {
       setModalOpen(false);
       message.success(editing ? "供应商配置已保存" : "供应商已添加");
     } catch (error) {
-      message.error(String(error));
+      message.error(errorText(error));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const testConnection = async () => {
+    const values = form.getFieldsValue();
+    if (showBaseUrl && !(values.base_url ?? "").trim()) {
+      message.error("请先填写 Base URL");
+      return;
+    }
+    const payload = buildProbePayload(values);
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result =
+        side === "llm"
+          ? await api.testLlmProfile(payload)
+          : await api.testImageProfile(payload);
+      setTestResult(result);
+    } catch (error) {
+      setTestResult({ ok: false, message: errorText(error) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const fetchModels = async () => {
+    const values = form.getFieldsValue();
+    if (showBaseUrl && !(values.base_url ?? "").trim()) {
+      message.error("请先填写 Base URL");
+      return;
+    }
+    const payload = buildProbePayload(values);
+    setModelsLoading(true);
+    setModels([]);
+    try {
+      const result =
+        side === "llm"
+          ? await api.listLlmModels(payload)
+          : await api.listImageModels(payload);
+      setModels(result.models);
+      if (result.models.length === 0) {
+        message.warning("接口返回了空的模型列表，可手动填写模型名");
+      } else {
+        message.success(`获取到 ${result.models.length} 个模型，选择后自动填入模型名`);
+      }
+    } catch (error) {
+      message.error(errorText(error));
+    } finally {
+      setModelsLoading(false);
+    }
+  };
+
+  const testProfile = async (profile: ProviderProfile) => {
+    setBusy(`test:${profile.id}`);
+    try {
+      const payload: ProviderProbePayload = {
+        profile_id: profile.id,
+        kind: profile.kind,
+        base_url: profile.base_url,
+        model: profile.model,
+        api_key: null,
+      };
+      const result =
+        side === "llm"
+          ? await api.testLlmProfile(payload)
+          : await api.testImageProfile(payload);
+      if (result.ok) {
+        message.success(result.message);
+      } else {
+        message.error(result.message);
+      }
+    } catch (error) {
+      message.error(errorText(error));
+    } finally {
+      setBusy("");
     }
   };
 
@@ -226,7 +338,7 @@ export default function ModelConfigPage() {
       setConfig(await action());
       message.success(successText);
     } catch (error) {
-      message.error(String(error));
+      message.error(errorText(error));
     } finally {
       setBusy("");
     }
@@ -430,6 +542,16 @@ export default function ModelConfigPage() {
                     </Button>
                   </Tooltip>
                 )}
+                {profile.kind !== "mock" && (
+                  <Tooltip title="测试连接（验证 API Key 是否可用）">
+                    <Button
+                      size="small"
+                      icon={<ThunderboltOutlined />}
+                      loading={busy === `test:${profile.id}`}
+                      onClick={() => testProfile(profile)}
+                    />
+                  </Tooltip>
+                )}
                 <Tooltip title="编辑">
                   <Button
                     size="small"
@@ -475,13 +597,43 @@ export default function ModelConfigPage() {
             ? `编辑${side === "llm" ? "文本" : "图像"}供应商`
             : `添加${side === "llm" ? "文本" : "图像"}供应商`
         }
-        okText={editing ? "保存" : "添加"}
-        cancelText="取消"
-        confirmLoading={saving}
-        onOk={submit}
         onCancel={() => setModalOpen(false)}
+        footer={
+          <div className="provider-modal-footer">
+            <div>
+              {!isMock && (
+                <Button
+                  icon={<ThunderboltOutlined />}
+                  loading={testing}
+                  disabled={saving}
+                  onClick={testConnection}
+                >
+                  测试连接
+                </Button>
+              )}
+            </div>
+            <Space>
+              <Button onClick={() => setModalOpen(false)} disabled={saving}>
+                取消
+              </Button>
+              <Button type="primary" loading={saving} onClick={submit}>
+                {editing ? "保存" : "添加"}
+              </Button>
+            </Space>
+          </div>
+        }
       >
-        <Form form={form} layout="vertical" onFinish={submit}>
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={submit}
+          onValuesChange={(changed) => {
+            setTestResult(null);
+            if ("kind" in changed || "base_url" in changed) {
+              setModels([]);
+            }
+          }}
+        >
           <Form.Item
             name="name"
             label="供应商名称"
@@ -526,37 +678,13 @@ export default function ModelConfigPage() {
                   : "调用 {Base URL}/images/generations；支持返回 url 或 b64_json"
               }
             >
-              <Input
-                placeholder={
-                  side === "llm"
-                    ? "https://api.example.com/v1"
-                    : "https://api.example.com/v1"
-                }
-              />
+              <Input placeholder="https://api.example.com/v1" />
             </Form.Item>
           )}
 
           {side === "image" && formKind === "ark" && (
             <Typography.Paragraph type="secondary" className="provider-form-note">
               Seedream 与文本方舟共用 ARK_BASE_URL / ARK_API_KEY，这里只需填写图像模型名。
-            </Typography.Paragraph>
-          )}
-
-          {showModel && (
-            <Form.Item
-              name="model"
-              label={side === "image" ? "图像模型名" : "模型名"}
-              rules={[
-                { required: true, whitespace: true, message: "请输入模型名" },
-              ]}
-            >
-              <Input placeholder={modelPlaceholder} />
-            </Form.Item>
-          )}
-
-          {isMock && (
-            <Typography.Paragraph type="secondary" className="provider-form-note">
-              Mock 为本地占位图，不调用外部图像服务。
             </Typography.Paragraph>
           )}
 
@@ -572,6 +700,85 @@ export default function ModelConfigPage() {
                 placeholder={keyPlaceholder}
               />
             </Form.Item>
+          )}
+
+          {showModel && (
+            <>
+              <Form.Item
+                label={side === "image" ? "图像模型名" : "模型名"}
+                required
+              >
+                <Space.Compact style={{ width: "100%" }}>
+                  <Form.Item
+                    name="model"
+                    noStyle
+                    rules={[
+                      {
+                        required: true,
+                        whitespace: true,
+                        message: "请输入模型名",
+                      },
+                    ]}
+                  >
+                    <Input placeholder={modelPlaceholder} />
+                  </Form.Item>
+                  <Button
+                    icon={<CloudDownloadOutlined />}
+                    loading={modelsLoading}
+                    onClick={fetchModels}
+                  >
+                    获取模型列表
+                  </Button>
+                </Space.Compact>
+              </Form.Item>
+              {models.length > 0 && (
+                <Form.Item
+                  label={`从模型列表选择（${models.length}）`}
+                  className="provider-model-select"
+                >
+                  <Select
+                    showSearch
+                    allowClear
+                    placeholder="选择后自动填入模型名"
+                    value={
+                      modelValue && models.includes(modelValue)
+                        ? modelValue
+                        : undefined
+                    }
+                    options={models.map((name) => ({
+                      value: name,
+                      label: name,
+                    }))}
+                    onChange={(value) => {
+                      form.setFieldsValue({ model: value ?? "" });
+                      setTestResult(null);
+                    }}
+                    filterOption={(input, option) =>
+                      String(option?.label ?? "")
+                        .toLowerCase()
+                        .includes(input.toLowerCase())
+                    }
+                  />
+                </Form.Item>
+              )}
+            </>
+          )}
+
+          {isMock && (
+            <Typography.Paragraph type="secondary" className="provider-form-note">
+              Mock 为本地占位图，不调用外部图像服务。
+            </Typography.Paragraph>
+          )}
+
+          {testResult && (
+            <div
+              className={`provider-test-result${
+                testResult.ok ? "" : " fail"
+              }`}
+            >
+              {testResult.ok ? <CheckCircleFilled /> : <CloseCircleFilled />}
+              <span>{testResult.message}</span>
+            </div>
           )}
         </Form>
       </Modal>

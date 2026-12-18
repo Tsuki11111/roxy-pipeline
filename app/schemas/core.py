@@ -522,3 +522,20 @@ class ImageProfilePayload(BaseModel):
     base_url: str = Field(default="", max_length=500)
     model: str = Field(default="", max_length=200)
     api_key: str | None = Field(default=None, max_length=500)
+
+
+class LlmProbePayload(LlmProfilePayload):
+    profile_id: str | None = None
+
+
+class ImageProbePayload(ImageProfilePayload):
+    profile_id: str | None = None
+
+
+class ModelListResult(BaseModel):
+    models: list[str]
+
+
+class ProviderTestResult(BaseModel):
+    ok: bool
+    message: str
