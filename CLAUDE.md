@@ -39,7 +39,7 @@ AI 科普视频自动生成 Agent 系统：文章导入 → AI 结构化脚本/�
 - **先跑通再优化**；但状态机幂等、缓存键、渲染确定性这些地基不能省。
 - **任何 Key / Token 只进本地 `.env`**；不要写进文档、代码、提交信息或聊天回复。
 - **公开仓库**：不提交未授权的角色图、BGM、字体；默认用 placeholder 素材。
-- **前端杜绝滥用圆角**：时间线、剪辑器、工具栏、片段等工具型 UI 用直角（`border-radius: 0`）；不要默认给卡片、按钮、片段套大圆角或胶囊形。
+- **前端杜绝滥用圆角**：时间线、剪辑器、工具栏、片段等工具型 UI 用直角（`border-radius: 0`）；不要默认给卡片、按钮、片段套大圆角或胶囊形。**模型配置页例外**：按用户 2026-12-18 要求使用适度圆角（面板/卡片 8px、按钮/输入框 6px、弹窗 10px），不做胶囊或大圆角。
 - **不删除 / 覆盖用户已有文件**；改动前先读。
 
 ---
@@ -63,7 +63,7 @@ Remotion（Node 22，Docker 沙箱，唯一渲染器）+ ffmpeg + LangGraph（�
 
 ### 3. 模型路由
 
-- 文本/代码主模型：默认 DeepSeek `deepseek-flash`（当前 DeepSeek Key 只开放这个模型）；可通过 Web「模型配置」页（CC Switch 风格供应商列表）保存多套供应商配置并点击「启用」切换（`LLM_PROVIDER` = `deepseek` / `ark` / `openai_compatible`，对应 `DEEPSEEK_*` / `ARK_*` / `CUSTOM_LLM_*`）。多套配置存 `data/model_profiles.json`（gitignore），启用时同步写入本地 `.env`；`get_settings()` 按 `.env` mtime 热加载，启用/编辑当前配置后 API 与 worker 后续任务即时生效。接口：`GET /api/v1/model-config`、`POST/PUT/DELETE /api/v1/model-config/{llm|image}/profiles[/{id}]`、`POST .../{id}/activate`、`POST .../{id}/duplicate`、`POST /api/v1/model-config/{llm|image}/test`（验证 Key/连接，LLM 在 `/models` 不可用时退回最小 chat ping）、`POST .../models`（读取 `{Base URL}/models` 返回模型列表）；API Key 只写不读回明文（只显示末四位掩码，编辑留空保持旧值），当前使用中的配置不可删除。DeepSeek 全局默认传 `thinking: {"type": "disabled"}` 关闭思考过程（`DEEPSEEK_THINKING_ENABLED=false`，设为 true 可恢复，reasoning tokens 会计入 completion_tokens）。**Remotion codegen 单独默认开启思考并使用 `reasoning_effort=low`**（`REMOTION_THINKING_ENABLED=true`、`REMOTION_REASONING_EFFORT=low`，只覆盖 Remotion 这一路；关闭思考会明显降低画面质量，可设 false 换速度/更低输出 token）。非 DeepSeek 供应商走标准 OpenAI 兼容 `{base_url}/chat/completions`，不发送 `thinking` / `response_format: json_object`，自定义 OpenAI 兼容服务 API Key 可留空。
+- 文本/代码主模型：默认 DeepSeek `deepseek-flash`（当前 DeepSeek Key 只开放这个模型）；可通过 Web「模型配置」页（CC Switch 风格供应商列表）保存多套供应商配置并点击「启用」切换（`LLM_PROVIDER` = `deepseek` / `ark` / `openai_compatible`，对应 `DEEPSEEK_*` / `ARK_*` / `CUSTOM_LLM_*`）。点击「添加供应商」先弹选择器（搜索 + 分类 全部/模型厂商/第三方平台/本地部署/自定义，两列带本地图标卡片），目录在 `web/src/providerPresets.ts`（32 个文本、9 个图像预设），图标在 `web/public/provider-icons/`（simple-icons CC0-1.0 SVG + 官网 favicon，缺图回退首字徽标），点击预设后再进详情并预填。多套配置存 `data/model_profiles.json`（gitignore），启用时同步写入本地 `.env`；`get_settings()` 按 `.env` mtime 热加载，启用/编辑当前配置后 API 与 worker 后续任务即时生效。接口：`GET /api/v1/model-config`、`POST/PUT/DELETE /api/v1/model-config/{llm|image}/profiles[/{id}]`、`POST .../{id}/activate`、`POST .../{id}/duplicate`、`POST /api/v1/model-config/{llm|image}/test`（验证 Key/连接，LLM 在 `/models` 不可用时退回最小 chat ping）、`POST .../models`（读取 `{Base URL}/models` 返回模型列表）；API Key 只写不读回明文（只显示末四位掩码，编辑留空保持旧值），当前使用中的配置不可删除。DeepSeek 全局默认传 `thinking: {"type": "disabled"}` 关闭思考过程（`DEEPSEEK_THINKING_ENABLED=false`，设为 true 可恢复，reasoning tokens 会计入 completion_tokens）。**Remotion codegen 单独默认开启思考并使用 `reasoning_effort=low`**（`REMOTION_THINKING_ENABLED=true`、`REMOTION_REASONING_EFFORT=low`，只覆盖 Remotion 这一路；关闭思考会明显降低画面质量，可设 false 换速度/更低输出 token）。非 DeepSeek 供应商走标准 OpenAI 兼容 `{base_url}/chat/completions`，不发送 `thinking` / `response_format: json_object`，自定义 OpenAI 兼容服务 API Key 可留空。
 - 豆包 Pro：作为可切换的备选供应商（`LLM_PROVIDER=ark`，模型 `ARK_MODEL_STRONG`），不阻塞主流程。
 - 图像素材：默认火山方舟 Seedream 5.0 Pro（`IMAGE_PROVIDER=ark`）；模型配置页可切换 `openai_compatible`（`CUSTOM_IMAGE_*`，调用 `{base_url}/images/generations`，支持 url/b64_json）或 `mock`。生成候选后**人工筛选、固定资产化**；仅限原创角色/背景/装饰，洛琪希会被版权过滤，不能 AI 复刻。文本→素材规划由 `app/agents/asset/` 的 Asset Agent 用当前文本供应商 + `reuse_key` 复用，缺失才生成，Prompt 在 `prompts/asset/`。
 - 质检：质检模块（规则 + DeepSeek 多模态视频质检）与资产 AI 图片检查已于 2026-12-17 移除，成片和素材由用户自行检查；不要再新增视觉质检模型或 `review` 表/QC 状态。

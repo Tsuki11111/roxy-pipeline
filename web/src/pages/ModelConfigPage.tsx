@@ -23,9 +23,16 @@ import {
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
   ThunderboltOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
+import {
+  IMAGE_PROVIDER_CATALOG,
+  LLM_PROVIDER_CATALOG,
+  PROVIDER_CATEGORIES,
+} from "../providerPresets";
+import type { ProviderCatalogItem } from "../providerPresets";
 import type {
   ModelConfig,
   ProfilePayload,
@@ -121,6 +128,68 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function ProviderIcon({
+  icon,
+  monogram,
+  color,
+  className,
+}: {
+  icon?: string;
+  monogram: string;
+  color?: string;
+  className: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [icon]);
+  if (icon && !failed) {
+    return (
+      <span className={`${className} has-icon`}>
+        <img
+          src={`/provider-icons/${icon}`}
+          alt=""
+          aria-hidden
+          onError={() => setFailed(true)}
+        />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={className}
+      style={color ? { color, background: `${color}1a` } : undefined}
+      aria-hidden
+    >
+      {monogram}
+    </span>
+  );
+}
+
+function profileCatalogIcon(
+  side: Side,
+  profile: ProviderProfile,
+): string | undefined {
+  const catalog = side === "llm" ? LLM_PROVIDER_CATALOG : IMAGE_PROVIDER_CATALOG;
+  const normalize = (url: string) => url.trim().replace(/\/+$/, "").toLowerCase();
+  if (profile.base_url) {
+    const byBase = catalog.find(
+      (item) =>
+        item.icon &&
+        item.base_url &&
+        normalize(item.base_url) === normalize(profile.base_url),
+    );
+    if (byBase) return byBase.icon;
+  }
+  const byName = catalog.find(
+    (item) => item.icon && item.name === profile.name,
+  );
+  if (byName) return byName.icon;
+  if (profile.kind === "deepseek") return "deepseek.svg";
+  if (profile.kind === "ark") return "volcengine.png";
+  return undefined;
+}
+
 export default function ModelConfigPage() {
   const { message, modal } = App.useApp();
   const [form] = Form.useForm<ProfileFormValues>();
@@ -132,6 +201,9 @@ export default function ModelConfigPage() {
   const [formKind, setFormKind] = useState("deepseek");
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [pickerCategory, setPickerCategory] = useState("all");
   const [models, setModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -170,17 +242,23 @@ export default function ModelConfigPage() {
     setTestResult(null);
   };
 
-  const openCreate = () => {
-    const preset = presets[0];
+  const openPicker = () => {
+    setPickerSearch("");
+    setPickerCategory("all");
+    setPickerOpen(true);
+  };
+
+  const chooseCatalogItem = (item: ProviderCatalogItem) => {
+    setPickerOpen(false);
     setEditing(null);
-    setFormKind(preset.value);
+    setFormKind(item.kind);
     resetProbeState();
     form.resetFields();
     form.setFieldsValue({
-      name: preset.defaults.name,
-      kind: preset.value,
-      base_url: preset.defaults.base_url ?? "",
-      model: preset.defaults.model,
+      name: item.name,
+      kind: item.kind,
+      base_url: item.base_url,
+      model: item.model,
       api_key: "",
     });
     setModalOpen(true);
@@ -403,6 +481,61 @@ export default function ModelConfigPage() {
         ? "doubao-seedream-5-0-pro-260628"
         : "图像模型 ID";
 
+  const catalogItems =
+    side === "llm" ? LLM_PROVIDER_CATALOG : IMAGE_PROVIDER_CATALOG;
+  const catalogQuery = pickerSearch.trim().toLowerCase();
+  const filteredCatalog = catalogItems.filter((item) => {
+    if (pickerCategory !== "all" && item.category !== pickerCategory) {
+      return false;
+    }
+    if (!catalogQuery) return true;
+    return `${item.name} ${item.subtitle} ${item.keywords} ${item.base_url} ${item.kind}`
+      .toLowerCase()
+      .includes(catalogQuery);
+  });
+  const categoryCounts: Record<string, number> = {};
+  for (const category of PROVIDER_CATEGORIES) {
+    categoryCounts[category.key] =
+      category.key === "all"
+        ? catalogItems.length
+        : catalogItems.filter((item) => item.category === category.key).length;
+  }
+  const pickerGroups: {
+    key: string;
+    label?: string;
+    items: ProviderCatalogItem[];
+  }[] = [];
+  if (pickerCategory === "all") {
+    const customItems = filteredCatalog.filter(
+      (item) => item.category === "custom",
+    );
+    if (customItems.length) {
+      pickerGroups.push({ key: "custom", items: customItems });
+    }
+    for (const category of PROVIDER_CATEGORIES) {
+      if (category.key === "all" || category.key === "custom") continue;
+      const items = filteredCatalog.filter(
+        (item) => item.category === category.key,
+      );
+      if (items.length) {
+        pickerGroups.push({
+          key: category.key,
+          label: category.label,
+          items,
+        });
+      }
+    }
+  } else if (filteredCatalog.length) {
+    const currentCategory = PROVIDER_CATEGORIES.find(
+      (category) => category.key === pickerCategory,
+    );
+    pickerGroups.push({
+      key: pickerCategory,
+      label: pickerCategory === "custom" ? undefined : currentCategory?.label,
+      items: filteredCatalog,
+    });
+  }
+
   return (
     <Space direction="vertical" size={16} className="page-stack provider-page">
       <div className="page-heading">
@@ -435,7 +568,7 @@ export default function ModelConfigPage() {
             type="primary"
             icon={<PlusOutlined />}
             disabled={loading}
-            onClick={openCreate}
+            onClick={openPicker}
           >
             添加供应商
           </Button>
@@ -486,12 +619,11 @@ export default function ModelConfigPage() {
               key={profile.id}
               className={`provider-row${profile.active ? " active" : ""}`}
             >
-              <span
+              <ProviderIcon
                 className={`provider-badge provider-badge-${profile.kind}`}
-                aria-hidden
-              >
-                {badgeChar(profile.name)}
-              </span>
+                icon={profileCatalogIcon(side, profile)}
+                monogram={badgeChar(profile.name)}
+              />
               <div className="provider-main">
                 <div className="provider-name-line">
                   <span className="provider-name">{profile.name}</span>
@@ -587,6 +719,97 @@ export default function ModelConfigPage() {
           ))}
         </div>
       </div>
+
+      <Modal
+        open={pickerOpen}
+        forceRender
+        className="provider-picker-modal"
+        title={null}
+        footer={null}
+        width={940}
+        onCancel={() => setPickerOpen(false)}
+      >
+        <div className="provider-picker">
+          <div className="provider-picker-search">
+            <Input
+              size="large"
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="搜索名称或网址，例如 kimi、智谱、openrouter"
+              value={pickerSearch}
+              onChange={(event) => setPickerSearch(event.target.value)}
+            />
+          </div>
+          <div className="provider-picker-body">
+            <div className="provider-picker-sidebar">
+              {PROVIDER_CATEGORIES.map((category) => (
+                <button
+                  key={category.key}
+                  type="button"
+                  className={`provider-category${
+                    pickerCategory === category.key ? " active" : ""
+                  }`}
+                  onClick={() => setPickerCategory(category.key)}
+                >
+                  <span>{category.label}</span>
+                  <span className="provider-category-count">
+                    {categoryCounts[category.key]}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className="provider-picker-content">
+              {pickerGroups.length === 0 ? (
+                <div className="provider-picker-empty">
+                  没有找到匹配的供应商，可试试「自定义配置」手动填写地址。
+                </div>
+              ) : (
+                pickerGroups.map((group) => (
+                  <div className="provider-picker-section" key={group.key}>
+                    {group.label && (
+                      <div className="provider-picker-section-title">
+                        {group.label}
+                      </div>
+                    )}
+                    <div className="provider-catalog-grid">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className="provider-catalog-card"
+                          onClick={() => chooseCatalogItem(item)}
+                        >
+                          <ProviderIcon
+                            className="provider-catalog-icon"
+                            icon={item.icon}
+                            monogram={item.monogram}
+                            color={item.color}
+                          />
+                          <span className="provider-catalog-main">
+                            <span className="provider-catalog-name-line">
+                              <span className="provider-catalog-name">
+                                {item.name}
+                              </span>
+                              {item.badge && (
+                                <span className="provider-catalog-badge">
+                                  {item.badge}
+                                </span>
+                              )}
+                            </span>
+                            <span className="provider-catalog-subtitle">
+                              {item.subtitle}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={modalOpen}

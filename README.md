@@ -416,6 +416,7 @@ Celery/Redis worker 已在快速开始中给出启动命令；Web 控制台见�
 | TTS | `TTS_PROVIDER=indextts2` + `data/assets/voice/indextts2/` | ✅ 本地 IndexTTS2 zero-shot（不在模型配置页切换） |
 | 对齐 | `ALIGN_LEVEL=sentence`（默认）/ `char` + `ALIGN_MODEL_DIR` | ✅ 默认句级；字级可选 |
 
+- 点击「添加供应商」先弹出 CC Switch 风格选择器（搜索名称/网址 + 左侧分类：全部/模型厂商/第三方平台/本地部署/自定义，两列卡片带本地图标），点击预设后再进入详情并预填 Base URL 与模型名；预设目录在 `web/src/providerPresets.ts`（32 个文本、9 个图像），图标本地打包在 `web/public/provider-icons/`，缺图回退首字徽标；模型配置页使用适度圆角（6–10px，不做胶囊/大圆角）。
 - 模型配置页（Web 侧栏「模型配置」，接口前缀 `/api/v1/model-config`）以供应商列表管理多套配置，保存到 `data/model_profiles.json`；点击「启用」时把该配置写入本地 `.env`，API 与 Celery worker 的后续任务按 `.env` 的 mtime 自动热加载，无需重启；API Key 只写不读回明文。`/test` 在 `/models` 不可用时对 LLM 退回 `max_tokens=1` 的最小对话请求验证连接；`/models` 读取 `{Base URL}/models` 并解析 `data[].id`。
 - 非 DeepSeek 供应商走标准 OpenAI 兼容协议，不发送 DeepSeek 特有的 `thinking` 与 `response_format: json_object`；联网图片搜索 `deepseek_web_search` 仅在 `LLM_PROVIDER=deepseek` 时可用，其他供应商自动跳过。
 
