@@ -16,10 +16,26 @@ import httpx
 from json_repair import repair_json
 from PIL import Image
 
-from app.core.config import get_settings
+from app.core.config import get_settings, normalize_provider_id
 from app.providers.llm_metrics import record_llm_cache_usage
 
 logger = logging.getLogger(__name__)
+
+_PROVIDER_ENV: dict[str, tuple[str, str, str, str]] = {
+    "deepseek": (
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_MODEL",
+        "DeepSeek",
+    ),
+    "ark": ("ARK_API_KEY", "ARK_BASE_URL", "ARK_MODEL_STRONG", "火山方舟"),
+    "openai_compatible": (
+        "CUSTOM_LLM_API_KEY",
+        "CUSTOM_LLM_BASE_URL",
+        "CUSTOM_LLM_MODEL",
+        "OpenAI 兼容服务",
+    ),
+}
 
 
 class LLMError(RuntimeError):
@@ -124,16 +140,59 @@ class DeepSeekClient:
         base_url: str | None = None,
         model: str | None = None,
         timeout_s: float | None = None,
+        *,
+        provider: str = "deepseek",
     ):
         settings = get_settings()
-        self.api_key = api_key or settings.deepseek_api_key
-        self.base_url = (base_url or settings.deepseek_base_url).rstrip("/")
-        self.model = model or settings.deepseek_model
+        self.provider = normalize_provider_id(provider)
+        if self.provider not in _PROVIDER_ENV:
+            raise LLMError(f"unsupported LLM_PROVIDER: {provider}")
+        key_env, url_env, model_env, label = _PROVIDER_ENV[self.provider]
+        self._key_env = key_env
+        self._url_env = url_env
+        self._model_env = model_env
+        self.label = label
+        if self.provider == "deepseek":
+            default_key = settings.deepseek_api_key
+            default_url = settings.deepseek_base_url
+            default_model = settings.deepseek_model
+        elif self.provider == "ark":
+            default_key = settings.ark_api_key
+            default_url = settings.ark_base_url
+            default_model = settings.ark_model_strong
+        else:
+            default_key = settings.custom_llm_api_key
+            default_url = settings.custom_llm_base_url
+            default_model = settings.custom_llm_model
+        self.api_key = default_key if api_key is None else api_key
+        self.base_url = (default_url if base_url is None else base_url).rstrip("/")
+        self.model = default_model if model is None else model
         self.timeout_s = timeout_s or settings.llm_timeout_s
-        self.thinking_enabled = bool(settings.deepseek_thinking_enabled)
-        self.reasoning_effort = settings.deepseek_reasoning_effort or None
+        self.supports_web_search = self.provider == "deepseek"
+        if self.provider == "deepseek":
+            self.thinking_enabled = bool(settings.deepseek_thinking_enabled)
+            self.reasoning_effort = settings.deepseek_reasoning_effort or None
+        else:
+            self.thinking_enabled = False
+            self.reasoning_effort = None
+
+    def _check_config(self) -> None:
+        if not self.base_url:
+            raise LLMError(f"{self._url_env} 未配置")
+        if not self.model:
+            raise LLMError(f"{self._model_env} 未配置")
+        if not self.api_key and self.provider != "openai_compatible":
+            raise LLMError(f"{self._key_env} 未配置")
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def _thinking_param(self) -> dict:
+        if self.provider != "deepseek":
+            return {}
         param: dict = {
             "thinking": {
                 "type": "enabled" if self.thinking_enabled else "disabled"
@@ -151,10 +210,7 @@ class DeepSeekClient:
         temperature: float = 0.7,
         max_tokens: int = 2000,
     ) -> dict:
-        if not self.api_key:
-            raise LLMError("DEEPSEEK_API_KEY 未配置")
-        if self.model != "deepseek-flash":
-            raise LLMError(f"only deepseek-flash is enabled, got {self.model}")
+        self._check_config()
 
         url = f"{self.base_url}/chat/completions"
         payload = {
@@ -165,14 +221,12 @@ class DeepSeekClient:
             ],
             "temperature": temperature,
             "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
             "stream": False,
             **self._thinking_param(),
         }
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        if self.provider == "deepseek":
+            payload["response_format"] = {"type": "json_object"}
+        headers = self._headers()
 
         last_error: Exception | None = None
         for attempt in range(3):
@@ -189,11 +243,13 @@ class DeepSeekClient:
 
             if response.status_code in {401, 403}:
                 raise LLMError(
-                    f"DeepSeek auth failed ({response.status_code}); check DEEPSEEK_API_KEY"
+                    f"{self.label} auth failed ({response.status_code}); "
+                    f"check {self._key_env}"
                 )
             if response.status_code == 429 or response.status_code >= 500:
                 last_error = LLMError(
-                    f"DeepSeek HTTP {response.status_code}: {response.text[:300]}"
+                    f"{self.label} HTTP {response.status_code}: "
+                    f"{response.text[:300]}"
                 )
                 if attempt == 2:
                     break
@@ -201,7 +257,8 @@ class DeepSeekClient:
                 continue
             if response.status_code >= 400:
                 raise LLMError(
-                    f"DeepSeek HTTP {response.status_code}: {response.text[:500]}"
+                    f"{self.label} HTTP {response.status_code}: "
+                    f"{response.text[:500]}"
                 )
 
             data = response.json()
@@ -239,9 +296,11 @@ class DeepSeekClient:
             hit, miss, hit_rate = _cache_usage(usage)
             latency_ms = int((time.perf_counter() - started) * 1000)
             logger.info(
-                "llm model=%s latency_ms=%d prompt_tokens=%s completion_tokens=%s "
-                "cache_hit_tokens=%s cache_miss_tokens=%s cache_hit_rate=%s",
+                "llm model=%s provider=%s latency_ms=%d prompt_tokens=%s "
+                "completion_tokens=%s cache_hit_tokens=%s cache_miss_tokens=%s "
+                "cache_hit_rate=%s",
                 self.model,
+                self.provider,
                 latency_ms,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
@@ -254,7 +313,7 @@ class DeepSeekClient:
             )
             return result
 
-        raise LLMError(f"DeepSeek call failed after retries: {last_error}")
+        raise LLMError(f"{self.label} call failed after retries: {last_error}")
 
     async def chat_web_search_json(
         self,
@@ -270,10 +329,9 @@ class DeepSeekClient:
         text（不能是 json_object），所以这里不带 response_format，由提示词约束
         模型只输出 JSON，再用 extract_json 容错解析。
         """
-        if not self.api_key:
-            raise LLMError("DEEPSEEK_API_KEY 未配置")
-        if self.model != "deepseek-flash":
-            raise LLMError(f"only deepseek-flash is enabled, got {self.model}")
+        if self.provider != "deepseek":
+            raise LLMError("联网图片搜索仅支持 DeepSeek 供应商")
+        self._check_config()
 
         url = f"{self.base_url}/chat/completions"
         payload = {
@@ -287,10 +345,7 @@ class DeepSeekClient:
             "stream": False,
             **self._thinking_param(),
         }
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = self._headers()
         timeout = timeout_s or self.timeout_s
         last_error: Exception | None = None
         for attempt in range(3):
@@ -307,11 +362,12 @@ class DeepSeekClient:
 
             if response.status_code in {401, 403}:
                 raise LLMError(
-                    f"DeepSeek auth failed ({response.status_code}); check DEEPSEEK_API_KEY"
+                    f"{self.label} auth failed ({response.status_code}); "
+                    f"check {self._key_env}"
                 )
             if response.status_code == 429 or response.status_code >= 500:
                 last_error = LLMError(
-                    f"DeepSeek web search HTTP {response.status_code}: "
+                    f"{self.label} web search HTTP {response.status_code}: "
                     f"{response.text[:300]}"
                 )
                 if attempt == 2:
@@ -320,7 +376,7 @@ class DeepSeekClient:
                 continue
             if response.status_code >= 400:
                 raise LLMError(
-                    f"DeepSeek web search HTTP {response.status_code}: "
+                    f"{self.label} web search HTTP {response.status_code}: "
                     f"{response.text[:500]}"
                 )
 
@@ -367,7 +423,9 @@ class DeepSeekClient:
             )
             return result
 
-        raise LLMError(f"DeepSeek web search call failed after retries: {last_error}")
+        raise LLMError(
+            f"{self.label} web search call failed after retries: {last_error}"
+        )
 
     async def chat_vision_json(
         self,
@@ -379,8 +437,7 @@ class DeepSeekClient:
         max_tokens: int = 2000,
         timeout_s: float | None = None,
     ) -> dict:
-        if not self.api_key:
-            raise LLMError("DEEPSEEK_API_KEY 未配置")
+        self._check_config()
         if not image_paths:
             raise LLMError("chat_vision_json requires at least one image")
         content: list[dict] = [{"type": "text", "text": user}]
@@ -401,14 +458,12 @@ class DeepSeekClient:
             ],
             "temperature": temperature,
             "max_tokens": max_tokens,
-            "response_format": {"type": "json_object"},
             "stream": False,
             **self._thinking_param(),
         }
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
+        if self.provider == "deepseek":
+            payload["response_format"] = {"type": "json_object"}
+        headers = self._headers()
         timeout = timeout_s or self.timeout_s
         last_error: Exception | None = None
         for attempt in range(3):
@@ -429,11 +484,13 @@ class DeepSeekClient:
 
             if response.status_code in {401, 403}:
                 raise LLMError(
-                    f"DeepSeek auth failed ({response.status_code}); check DEEPSEEK_API_KEY"
+                    f"{self.label} auth failed ({response.status_code}); "
+                    f"check {self._key_env}"
                 )
             if response.status_code == 429 or response.status_code >= 500:
                 last_error = LLMError(
-                    f"DeepSeek vision HTTP {response.status_code}: {response.text[:300]}"
+                    f"{self.label} vision HTTP {response.status_code}: "
+                    f"{response.text[:300]}"
                 )
                 if attempt == 2:
                     break
@@ -441,7 +498,8 @@ class DeepSeekClient:
                 continue
             if response.status_code >= 400:
                 raise LLMError(
-                    f"DeepSeek vision HTTP {response.status_code}: {response.text[:500]}"
+                    f"{self.label} vision HTTP {response.status_code}: "
+                    f"{response.text[:500]}"
                 )
 
             data = response.json()
@@ -451,7 +509,8 @@ class DeepSeekClient:
             except Exception as exc:
                 last_error = exc
                 logger.warning(
-                    "DeepSeek vision returned invalid JSON (attempt %d): %s",
+                    "%s vision returned invalid JSON (attempt %d): %s",
+                    self.label,
                     attempt + 1,
                     str(data)[:500],
                 )
@@ -481,11 +540,14 @@ class DeepSeekClient:
             )
             return result
 
-        raise LLMError(f"DeepSeek vision call failed after retries: {last_error}")
+        raise LLMError(
+            f"{self.label} vision call failed after retries: {last_error}"
+        )
 
 
 def build_llm() -> LLMClient:
     settings = get_settings()
-    if settings.llm_provider != "deepseek":
+    provider = normalize_provider_id(settings.llm_provider)
+    if provider not in _PROVIDER_ENV:
         raise LLMError(f"unsupported LLM_PROVIDER: {settings.llm_provider}")
-    return DeepSeekClient()
+    return DeepSeekClient(provider=provider)

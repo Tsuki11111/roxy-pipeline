@@ -2,11 +2,14 @@ import type {
   ArticleImportResponse,
   Asset,
   AssetGenerateResponse,
+  AssetImportResult,
   Episode,
   EpisodeActionAccepted,
   EpisodeAudioRead,
   EpisodeCacheMetrics,
   EpisodeStyleState,
+  ModelConfig,
+  ProfilePayload,
   ScriptRead,
   ScriptOptimizeResponse,
   Series,
@@ -54,6 +57,48 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(response.status, detail);
   }
   return body as T;
+}
+
+async function throwResponseError(response: Response): Promise<never> {
+  const text = await response.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+  }
+  const detail =
+    body && typeof body === "object" && "detail" in body
+      ? (body as { detail: unknown }).detail
+      : body;
+  throw new ApiError(response.status, detail ?? response.statusText);
+}
+
+function filenameFromDisposition(value: string | null): string | null {
+  if (!value) return null;
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(value);
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      // fall back to plain filename below
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(value);
+  return plain ? plain[1].trim() : null;
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function action(episodeId: string, name: string): Promise<EpisodeActionAccepted> {
@@ -205,6 +250,40 @@ export const api = {
     request<Asset>(`/api/v1/assets/${id}/approve`, { method: "POST" }),
   rejectAsset: (id: string) =>
     request<Asset>(`/api/v1/assets/${id}/reject`, { method: "POST" }),
+  deleteAsset: (id: string) =>
+    request<null>(`/api/v1/assets/${id}`, { method: "DELETE" }),
+  downloadAsset: async (id: string) => {
+    const response = await fetch(`${BASE}/api/v1/assets/${encodeURIComponent(id)}/download`);
+    if (!response.ok) await throwResponseError(response);
+    const filename =
+      filenameFromDisposition(response.headers.get("Content-Disposition")) ??
+      `asset-${id.slice(0, 8)}`;
+    saveBlob(await response.blob(), filename);
+  },
+  exportAssets: async (ids: string[]) => {
+    const response = await fetch(`${BASE}/api/v1/assets/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+    if (!response.ok) await throwResponseError(response);
+    const exported = Number(response.headers.get("X-Exported-Count") ?? 0);
+    const missing = Number(response.headers.get("X-Missing-Count") ?? 0);
+    const filename =
+      filenameFromDisposition(response.headers.get("Content-Disposition")) ??
+      "roxy-assets.zip";
+    saveBlob(await response.blob(), filename);
+    return { exported, missing };
+  },
+  importAssets: async (file: File) => {
+    const response = await fetch(`${BASE}/api/v1/assets/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+    });
+    if (!response.ok) await throwResponseError(response);
+    return (await response.json()) as AssetImportResult;
+  },
   generateAssetsFromText: (payload: Record<string, unknown>) =>
     request<AssetGenerateResponse>("/api/v1/assets/generate", {
       method: "POST",
@@ -240,5 +319,56 @@ export const api = {
     request<AssetGenerateResponse>(
       `/api/v1/episodes/${episodeId}/actions/generate-assets`,
       { method: "POST", body: JSON.stringify(payload) },
+    ),
+  getModelConfig: () => request<ModelConfig>("/api/v1/model-config"),
+  createLlmProfile: (payload: ProfilePayload) =>
+    request<ModelConfig>("/api/v1/model-config/llm/profiles", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateLlmProfile: (id: string, payload: ProfilePayload) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/llm/profiles/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+  deleteLlmProfile: (id: string) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/llm/profiles/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+  activateLlmProfile: (id: string) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/llm/profiles/${encodeURIComponent(id)}/activate`,
+      { method: "POST" },
+    ),
+  duplicateLlmProfile: (id: string) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/llm/profiles/${encodeURIComponent(id)}/duplicate`,
+      { method: "POST" },
+    ),
+  createImageProfile: (payload: ProfilePayload) =>
+    request<ModelConfig>("/api/v1/model-config/image/profiles", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateImageProfile: (id: string, payload: ProfilePayload) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/image/profiles/${encodeURIComponent(id)}`,
+      { method: "PUT", body: JSON.stringify(payload) },
+    ),
+  deleteImageProfile: (id: string) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/image/profiles/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+  activateImageProfile: (id: string) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/image/profiles/${encodeURIComponent(id)}/activate`,
+      { method: "POST" },
+    ),
+  duplicateImageProfile: (id: string) =>
+    request<ModelConfig>(
+      `/api/v1/model-config/image/profiles/${encodeURIComponent(id)}/duplicate`,
+      { method: "POST" },
     ),
 };

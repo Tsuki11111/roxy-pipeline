@@ -406,6 +406,34 @@ class AssetRead(BaseModel):
     created_at: datetime
 
 
+class AssetExportRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class AssetImportItem(BaseModel):
+    type: AssetType
+    name: str = Field(min_length=1, max_length=200)
+    reuse_key: str = Field(min_length=1, max_length=200)
+    source: str = Field(default="import", max_length=50)
+    status: AssetStatus = AssetStatus.CANDIDATE
+    provider: str | None = Field(default=None, max_length=50)
+    model: str | None = Field(default=None, max_length=100)
+    prompt: str | None = None
+    seed: str | None = Field(default=None, max_length=100)
+    reference: str | None = Field(default=None, max_length=500)
+    tags: list[str] = Field(default_factory=list)
+    meta: dict = Field(default_factory=dict)
+    exported_file: str | None = None
+
+
+class AssetImportResult(BaseModel):
+    total: int
+    imported: int
+    skipped: int
+    failed: int
+    errors: list[str]
+
+
 class AssetUploadRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=200)
     data_base64: str
@@ -458,3 +486,39 @@ class AssetGenerateResponse(BaseModel):
     episode_id: str | None = None
     items: list[AssetAgentItem]
     plans: list[dict]
+
+
+class ProviderProfileRead(BaseModel):
+    id: str
+    name: str
+    kind: str
+    base_url: str
+    model: str
+    api_key_set: bool
+    api_key_hint: str
+    active: bool
+
+
+class ModelConfigRead(BaseModel):
+    llm_provider: str
+    image_provider: str
+    tts_provider: str
+    web_search_available: bool
+    llm_profiles: list[ProviderProfileRead]
+    image_profiles: list[ProviderProfileRead]
+
+
+class LlmProfilePayload(BaseModel):
+    name: str = Field(default="", max_length=100)
+    kind: Literal["deepseek", "ark", "openai_compatible"]
+    base_url: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=200)
+    api_key: str | None = Field(default=None, max_length=500)
+
+
+class ImageProfilePayload(BaseModel):
+    name: str = Field(default="", max_length=100)
+    kind: Literal["ark", "openai_compatible", "mock"]
+    base_url: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=200)
+    api_key: str | None = Field(default=None, max_length=500)

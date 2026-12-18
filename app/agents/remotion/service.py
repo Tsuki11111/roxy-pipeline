@@ -53,7 +53,7 @@ from app.agents.remotion.web_images import (
     search_web_images_for_shot,
 )
 from app.agents.storyboard.render_spec import build_episode_render_spec
-from app.core.config import get_settings
+from app.core.config import active_llm_model, get_settings
 from app.models.core import (
     Episode,
     EpisodeStatus,
@@ -707,7 +707,7 @@ def _meta_from_rows(
         work_dir=_relative_workdir(workdir),
         version=settings.remotion_version,
         image_digest=docker.image_digest(),
-        model=settings.deepseek_model,
+        model=active_llm_model(settings),
         skill_hash=hashlib.sha256(load_skill().encode("utf-8")).hexdigest(),
         prompt_hash=prompt_hash(),
         style_ids=style_ids,
@@ -778,7 +778,7 @@ async def generate_remotion_code(
     )
     existing = {row.shot_id: row for row in existing_rows}
     prompt_hash_value = prompt_hash()
-    model = settings.deepseek_model
+    model = active_llm_model(settings)
     image_digest = docker.image_digest()
     selected_style_ids = normalize_style_ids(episode.style_ids)
     shot_styles = shot_style_map(shots, selected_style_ids, episode.group_styles)
@@ -1375,7 +1375,7 @@ async def start_remotion_codegen(
                 "group_styles": resolve_group_styles(
                     shots, episode.style_ids, episode.group_styles
                 ),
-                "model": settings.deepseek_model,
+                "model": active_llm_model(settings),
                 "nonce": uuid4().hex,
             },
             sort_keys=True,

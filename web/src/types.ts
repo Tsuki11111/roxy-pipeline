@@ -193,6 +193,42 @@ export interface Asset {
   created_at: string;
 }
 
+export interface AssetImportResult {
+  total: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  errors: string[];
+}
+
+export interface ProviderProfile {
+  id: string;
+  name: string;
+  kind: string;
+  base_url: string;
+  model: string;
+  api_key_set: boolean;
+  api_key_hint: string;
+  active: boolean;
+}
+
+export interface ModelConfig {
+  llm_provider: string;
+  image_provider: string;
+  tts_provider: string;
+  web_search_available: boolean;
+  llm_profiles: ProviderProfile[];
+  image_profiles: ProviderProfile[];
+}
+
+export interface ProfilePayload {
+  name: string;
+  kind: string;
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+}
+
 export interface AssetAgentItem {
   status: "reused" | "existing_candidate" | "generated";
   asset: Asset;

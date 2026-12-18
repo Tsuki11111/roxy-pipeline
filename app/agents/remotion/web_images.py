@@ -188,7 +188,11 @@ async def search_web_images_for_shot(
     fetch_image=None,
 ) -> list[dict[str, Any]]:
     chat = getattr(llm, "chat_web_search_json", None)
-    if chat is None or max_images <= 0:
+    if (
+        chat is None
+        or max_images <= 0
+        or getattr(llm, "supports_web_search", True) is False
+    ):
         return []
     shot_info = {
         "section": payload.get("section"),

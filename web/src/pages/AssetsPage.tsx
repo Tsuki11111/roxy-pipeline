@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import {
   App,
   Button,
@@ -17,10 +18,13 @@ import {
   Typography,
 } from "antd";
 import {
+  DeleteOutlined,
+  DownloadOutlined,
   EyeOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
+  UploadOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
 import type { Asset, AssetGenerateResponse, Episode } from "../types";
@@ -30,10 +34,16 @@ const ASSET_TYPES = ["background", "prop", "icon", "cover", "web_image"];
 const GENERATABLE_ASSET_TYPES = ["background", "prop", "icon", "cover"];
 
 export default function AssetsPage() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [assets, setAssets] = useState<Asset[]>([]);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [exporting, setExporting] = useState(false);
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const [typeFilter, setTypeFilter] = useState<string>();
   const [statusFilter, setStatusFilter] = useState<string>();
   const [generateOpen, setGenerateOpen] = useState(false);
@@ -56,6 +66,7 @@ export default function AssetsPage() {
         api.listEpisodes(),
       ]);
       setAssets(assetData);
+      setSelectedIds((prev) => prev.filter((id) => assetData.some((item) => item.id === id)));
       setEpisodes(episodeData);
     } catch (error) {
       message.error(String(error));
@@ -86,6 +97,105 @@ export default function AssetsPage() {
     } catch (error) {
       message.error(String(error));
     }
+  };
+
+  const exportOne = async (asset: Asset) => {
+    setExportingId(asset.id);
+    try {
+      await api.downloadAsset(asset.id);
+    } catch (error) {
+      message.error(String(error));
+    } finally {
+      setExportingId(null);
+    }
+  };
+
+  const exportMany = async (ids: string[]) => {
+    if (!ids.length) return;
+    setExporting(true);
+    try {
+      const { exported, missing } = await api.exportAssets(ids);
+      message.success(
+        missing > 0
+          ? `已导出 ${exported} 个文件，${missing} 个文件缺失（详见 manifest.json）`
+          : `已导出 ${exported} 个资产（原图 + manifest.json）`,
+      );
+    } catch (error) {
+      message.error(String(error));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const importZip = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setImporting(true);
+    try {
+      const result = await api.importAssets(file);
+      const summary = [
+        `导入 ${result.imported} 个`,
+        result.skipped ? `跳过 ${result.skipped} 个已存在` : "",
+        result.failed ? `失败 ${result.failed} 个` : "",
+      ]
+        .filter(Boolean)
+        .join("，");
+      if (result.failed > 0) {
+        message.warning(`导入完成：${summary}`);
+        if (result.errors.length) {
+          message.error(result.errors.slice(0, 3).join("；"));
+        }
+      } else {
+        message.success(`导入完成：${summary}`);
+      }
+      await load();
+    } catch (error) {
+      message.error(String(error));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const removeAssets = async (ids: string[]) => {
+    setDeleting(true);
+    try {
+      const results = await Promise.allSettled(ids.map((id) => api.deleteAsset(id)));
+      const deletedIds = ids.filter((_, index) => results[index].status === "fulfilled");
+      const failedCount = ids.length - deletedIds.length;
+      if (deletedIds.length > 0) {
+        message.success(
+          failedCount > 0
+            ? `已删除 ${deletedIds.length} 个资产，${failedCount} 个失败`
+            : `已删除 ${deletedIds.length} 个资产`,
+        );
+      }
+      if (failedCount > 0) {
+        const rejected = results.find(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        message.error(`删除失败：${rejected ? String(rejected.reason) : "未知错误"}`);
+      }
+      if (previewAsset && deletedIds.includes(previewAsset.id)) {
+        setPreviewAsset(null);
+      }
+      setSelectedIds((prev) => prev.filter((id) => !deletedIds.includes(id)));
+      await load();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const confirmDelete = (items: Asset[]) => {
+    if (!items.length) return;
+    modal.confirm({
+      title: items.length === 1 ? `删除资产「${items[0].name}」？` : `删除 ${items.length} 个资产？`,
+      content:
+        "资产记录将从资产库移除；data/assets 下未被其他资产引用的文件会一并清理，角色包等库外文件保留。删除后不可恢复。",
+      okText: "删除",
+      okButtonProps: { danger: true },
+      onOk: () => removeAssets(items.map((item) => item.id)),
+    });
   };
 
   const generate = async () => {
@@ -146,6 +256,14 @@ export default function AssetsPage() {
             刷新
           </Button>
           <Button
+            icon={<UploadOutlined />}
+            loading={importing}
+            title="导入由「导出」生成的资产 ZIP（原图 + manifest.json）"
+            onClick={() => importInputRef.current?.click()}
+          >
+            导入
+          </Button>
+          <Button
             type="primary"
             icon={<PlusOutlined />}
             onClick={() => {
@@ -161,12 +279,69 @@ export default function AssetsPage() {
       </div>
 
       <Card>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            flexWrap: "wrap",
+            marginBottom: 12,
+          }}
+        >
+          <Space wrap>
+            <Typography.Text type="secondary">
+              已选 {selectedIds.length} / {assets.length}
+            </Typography.Text>
+            <Button
+              icon={<DownloadOutlined />}
+              disabled={!selectedIds.length || exporting}
+              loading={exporting}
+              onClick={() => exportMany(selectedIds)}
+            >
+              导出选中
+            </Button>
+            <Button
+              icon={<DownloadOutlined />}
+              disabled={!assets.length || exporting}
+              loading={exporting}
+              onClick={() => exportMany(assets.map((item) => item.id))}
+            >
+              导出全部
+            </Button>
+            <Button
+              danger
+              icon={<DeleteOutlined />}
+              disabled={!selectedIds.length || deleting}
+              loading={deleting}
+              onClick={() =>
+                confirmDelete(assets.filter((item) => selectedIds.includes(item.id)))
+              }
+            >
+              删除选中
+            </Button>
+          </Space>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            导出为 ZIP（原图 + manifest.json），可重新导入
+          </Typography.Text>
+        </div>
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".zip,application/zip"
+          style={{ display: "none" }}
+          onChange={importZip}
+        />
         <Table
           loading={loading}
           rowKey="id"
           dataSource={assets}
           pagination={{ pageSize: 20 }}
-          scroll={{ x: 1100 }}
+          scroll={{ x: 1200 }}
+          rowSelection={{
+            selectedRowKeys: selectedIds,
+            onChange: (keys) => setSelectedIds(keys.map(String)),
+          }}
           columns={[
             {
               title: "预览",
@@ -216,11 +391,19 @@ export default function AssetsPage() {
             },
             {
               title: "操作",
-              width: 300,
+              width: 400,
               render: (_, row) => (
                 <Space wrap>
                   <Button size="small" icon={<EyeOutlined />} onClick={() => openPreview(row)}>
                     预览
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={<DownloadOutlined />}
+                    loading={exportingId === row.id}
+                    onClick={() => exportOne(row)}
+                  >
+                    导出
                   </Button>
                   {row.status !== "APPROVED" && (
                     <Button size="small" type="primary" onClick={() => approve(row)}>
@@ -232,6 +415,14 @@ export default function AssetsPage() {
                       拒绝
                     </Button>
                   )}
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DeleteOutlined />}
+                    onClick={() => confirmDelete([row])}
+                  >
+                    删除
+                  </Button>
                 </Space>
               ),
             },
@@ -304,13 +495,22 @@ export default function AssetsPage() {
         footer={
           <Space>
             {previewAsset && (
-              <Button
-                href={api.assetPathUrl(previewAsset.path)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                新标签打开
-              </Button>
+              <>
+                <Button
+                  icon={<DownloadOutlined />}
+                  loading={exportingId === previewAsset.id}
+                  onClick={() => exportOne(previewAsset)}
+                >
+                  导出图片
+                </Button>
+                <Button
+                  href={api.assetPathUrl(previewAsset.path)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  新标签打开
+                </Button>
+              </>
             )}
             <Button onClick={() => setPreviewAsset(null)}>关闭</Button>
           </Space>

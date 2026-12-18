@@ -13,7 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.asset.models import AssetKind, AssetPlan
 from app.agents.asset.prompts import build_user_prompt, load_system_prompt
 from app.assets.store import ingest_asset
-from app.core.config import get_settings
+from app.core.config import (
+    active_image_model,
+    active_image_provider_label,
+    get_settings,
+)
 from app.models.core import Asset, AssetStatus, AssetType, Episode, ScriptLine
 from app.providers.imagegen import ImageProvider, build_image_provider
 from app.providers.llm import LLMClient, build_llm
@@ -213,8 +217,10 @@ async def generate_assets_from_text(
             reuse_key=plan.reuse_key,
             source="asset_agent",
             status=AssetStatus.CANDIDATE,
-            provider="volcengine" if settings.image_provider == "ark" else "mock",
-            model=settings.ark_image_model,
+            provider=getattr(
+                provider, "provider_name", active_image_provider_label(settings)
+            ),
+            model=getattr(provider, "model", active_image_model(settings)),
             prompt=plan.prompt,
             tags=["generated", "asset_agent", plan.type],
             meta=meta,

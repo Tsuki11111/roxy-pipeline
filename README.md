@@ -13,7 +13,7 @@
 **本地单机 AI 科普视频工具**：从文章导入、AI 拆解润色、分镜，到逐句 TTS、Remotion 逐镜头渲染、ffmpeg 拼接的全自动流水线。默认 SQLite + 本地文件系统 + 单个 Redis，前端由 FastAPI 直接托管。
 
 **定位**：个人自用、Windows 单机运行；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守[需求文档第 11 章](docs/AI科普视频Agent系统需求分析文档.md)。
-**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台 + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索已跑通；质检模块已移除，渲染完成直接进入 READY，由用户自行质检；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
+**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台（含模型配置页与资产库导入/导出/删除） + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索已跑通；质检模块已移除，渲染完成直接进入 READY，由用户自行质检；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 
 <p align="center">
   <img src="docs/assets/showcase-promo.webp" alt="Roxy Pipeline 宣传图" width="100%" />
@@ -33,9 +33,9 @@
 | 文件存储 | 本地文件系统 —— `data/assets`、`output/` |
 | AI 子图 | LangGraph —— 只做分镜 |
 | 渲染 | Remotion（每镜头 LLM 生成 TSX，Docker 沙箱，唯一生产渲染器）+ ffmpeg |
-| 文本模型 | DeepSeek `deepseek-flash`（主）；火山方舟豆包 Pro（备选/A-B） |
+| 文本模型 | 默认 DeepSeek `deepseek-flash`；模型配置页可切换火山方舟豆包 / 自定义 OpenAI 兼容 |
 | TTS | 本地 IndexTTS2 zero-shot（Python 3.11 + torch 2.8 cu128，可选组件） |
-| 图像生成 | 火山方舟 Seedream 5.0 Pro（背景/舞台/演示物件；角色立绘由用户提供） |
+| 图像生成 | 默认火山方舟 Seedream 5.0 Pro（背景/舞台/演示物件）；模型配置页可切换自定义 OpenAI 兼容图像服务 / Mock |
 | 前端 | React + Vite + TypeScript + Ant Design；构建后由 FastAPI 托管 |
 | 运行方式 | Windows 单机；Docker 仅用于 Redis 和 Remotion 沙箱 |
 | 可观测 | structlog + Prometheus/Grafana + Sentry（后续） |
@@ -87,7 +87,7 @@ workflow       agent           media         asset         render
 | M4.2 对齐 | ✅ 默认句级，字幕整句显示；字级 wav2vec2 强制对齐可选 |
 | M4.3 质检 | ❌ 已移除 | 2026-12-17 删除质检模块、`review` 表与 QC API；渲染完成直接 READY，由用户自行质检 |
 | M5.1 局部修改/续跑/发布包 | ✅ 单句修订、镜头缓存、通用续跑、stale reconciler、本地发布包、时间戳输出目录 |
-| Web 控制台 | ✅ 总览、视频期流程动作、脚本/分镜/音频/发布包、资产生成与审批、分镜时间线编辑器 |
+| Web 控制台 | ✅ 总览、视频期流程动作、脚本/分镜/音频/发布包、资产生成与审批、分镜时间线编辑器、模型配置页 |
 | M6 Remotion 代码生成 Agent | ✅ 每镜头 DeepSeek 生成自由 TSX + Docker 沙箱校验/渲染 + 镜头级缓存；Playwright 已移除 |
 | M8 视频风格 | ✅ 脚本确认后可选 16 种风格（Claude 暖纸 + mg-styles-15 的 15 种 MIT 风格）；风格列表多选、分镜组固定风格、按组局部重生成；已取消统一卡片设计，文字按各风格原生融入画面 |
 | 渲染联网图片 | ✅ Remotion 生成前由镜头 Agent 自主调用 DeepSeek `deepseek_web_search` 搜索并下载网络图片，规范化后入库 `web_image`，通过 `staticFile` 渲染进镜头；搜索失败自动降级 |
@@ -261,6 +261,8 @@ uv run python scripts/tools/generate_seedream_image.py --prompt "..." --out tmp/
 
 新图默认以 `CANDIDATE` 入库，人工筛选后调用 `POST /api/v1/assets/{id}/approve` 才会被复用。所有新入库/索引的图片会复制到 `data/assets/<type>/`，路径记录在 `asset.path`，按 checksum 去重。
 
+资产库管理接口：`DELETE /api/v1/assets/{id}`（删除记录；仅清理 `data/assets` 下无其他资产引用的文件）、`GET /api/v1/assets/{id}/download`（下载单张原图）、`POST /api/v1/assets/export`（`{"ids":[...]}` 返回含 `images/` 与 `manifest.json` 的 ZIP）、`POST /api/v1/assets/import`（请求体为导出 ZIP，按 `reuse_key` 跳过已存在项并返回导入/跳过/失败统计）。
+
 ### 文本生成演示素材 Agent
 
 把一段科普文本交给 Asset Agent，它会规划无文字的 background/prop/icon/cover，先按 `reuse_key` 查已有资产，命中就复用，缺失才调用 Seedream 生成候选：
@@ -307,13 +309,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 ### Web 控制台
 
 运行模式下直接打开 `http://127.0.0.1:8000`；开发模式（`-Dev`）使用 `http://127.0.0.1:5173`，Vite 把 `/api` 和 `/health` 代理到 `http://127.0.0.1:8000`。
-- 页面：总览、视频期列表/详情、资产库。
+- 页面：总览、视频期列表/详情、资产库、模型配置。
 - 详情页可直接导入/润色文稿、生成与确认分镜、配音、对齐、渲染、发布包和发布，运行中显示节点进度并支持取消；渲染中进度卡显示逐镜头实时进度：阶段（逐镜头渲染 / 拼接与混音 / 导出成片）、已完成/总镜头数、失败与缓存复用数，以及当前正在渲染的镜头号和台词（接口 `GET /api/v1/episodes/{id}` 的 `render_progress`，Redis 存储，`RENDER_PROGRESS_ENABLED=true`，不可用时自动降级）。
 - 详情页「概览」显示 DeepSeek 缓存命中率仪表盘：本期/全站命中率、命中/未命中 tokens、最近 20 次调用明细，每 2 秒自动刷新（仅概览 Tab 激活时轮询）。指标由 `app/providers/llm_metrics.py` 写入 Redis，接口 `GET /api/v1/episodes/{id}/cache-metrics`，开关 `LLM_METRICS_ENABLED=true`；Redis 不可用时仅降级显示指标不可用，不影响 LLM 调用。
 - 详情页「剪辑」tab 是分镜时间线编辑器：成片预览 + 深色剪辑软件风格时间线 + 视觉属性面板。时间线含走带控制（播放/暂停、上一镜/下一镜、首尾）、`HH:MM:SS:FF` 时间码、缩放与「适应」、时间刻度尺、V1 画面轨 / A1 台词轨、与预览同步的可拖动播放头；点击/拖动刻度或轨道空白 seek，点击片段选择镜头并跳到镜头起点；片段按卡片类型着色，缩小时自动简化文字。可改卡片类型/文案、角色立绘/位置、背景、动作和入场方向，保存后只重渲染受影响镜头。
 - 详情页「风格」tab 在脚本确认后可从 16 种视频风格中多选，并为每个分镜组固定一种风格；同一视频可混用多种风格。切换时只重生成受影响分镜组的 Remotion 代码并自动重渲染。
 - 「镜头属性」顶部可直接写修改说明交给 Remotion Agent，只重生成当前镜头代码并自动重渲染。
-- 资产库支持按文稿生成素材、审批/拒绝；表格展示缩略图，点击缩略图或「预览」可打开大图并查看类型、尺寸、来源、reuse_key、来源链接/许可、Prompt 与文件路径。
+- 模型配置页（CC Switch 风格）分「文本 / Remotion」「图像生成」两个 Tab，用供应商列表管理多套配置：每行显示名称、类型、Base URL、模型与 Key 掩码，支持「启用」「编辑」「复制」「删除」，右上角「添加供应商」弹窗配置（文本支持 DeepSeek 官方 / 火山方舟 / 自定义 OpenAI 兼容，图像支持 Seedream / 自定义 OpenAI 兼容 / Mock）。多套配置保存在 `data/model_profiles.json`，点击「启用」后写入本地 `.env` 并即时生效（API 与 worker 后续任务自动重新读取，无需重启）；API Key 只显示末四位掩码，编辑时留空保持原值；当前使用中的配置不可删除；联网图片搜索仅在文本启用 DeepSeek 时可用；TTS 固定本地 IndexTTS2 只读。接口：`GET /api/v1/model-config`、`POST/PUT/DELETE /api/v1/model-config/{llm|image}/profiles[/{id}]`、`POST .../{id}/activate`、`POST .../{id}/duplicate`。
+- 资产库支持按文稿生成素材、审批/拒绝、删除、单张导出，以及勾选/全部导出 ZIP（原图 + `manifest.json` 元数据）；页头「导入」可重新导入导出的 ZIP（按 `reuse_key` 跳过已存在项）；删除时只清理 `data/assets` 下无其他记录引用的文件，角色包等库外文件保留。表格展示缩略图，点击缩略图或「预览」可打开大图并查看类型、尺寸、来源、reuse_key、来源链接/许可、Prompt 与文件路径。
 - 渲染时联网搜索到的网络图片以 `type=web_image`、`source=web_search`、`CANDIDATE` 状态出现在资产库；弹窗展示来源页面与许可信息，可在发布前审核/拒绝。
 - 渲染完成后直接进入 READY，成片由用户在详情页自行预览/检查，再生成发布包或发布。
 - 生产构建：`npm run build`，产物在 `web/dist/`。
@@ -389,7 +392,7 @@ output/20261029-185432_8c7ade6b/
 - `OUTPUT_ROOT=./output`，只写本地文件系统；默认每期保留最新 `OUTPUT_KEEP_VERSIONS=2` 个版本。
 - 自动清理（每日）按目录树内最新文件时间判断 `tmp/remotion`（30 天）与 `tmp/renders`（7 天），避免模板旧时间戳导致新鲜工作目录被误删。
 - `episode.output_path` 指向该目录，`episode.output_meta` 记录本地路径和导出时间。
-- 没有对象存储副本；备份时同时保留 `data/db`、`data/assets` 和 `output/`。
+- 没有对象存储副本；备份时同时保留 `data/db`、`data/assets`、`data/model_profiles.json` 和 `output/`。
 
 ### 模型校验
 
@@ -405,12 +408,16 @@ Celery/Redis worker 已在快速开始中给出启动命令；Web 控制台见�
 
 | 用途 | 变量 | 当前状态 |
 |---|---|---|
-| 文本/代码主模型 | `DEEPSEEK_MODEL=deepseek-flash` | ✅ 可用 |
-| 文本备选/A-B | `ARK_MODEL_STRONG=doubao-seed-2-1-pro-260915` | ✅ 可用 |
-| 图像素材 | `ARK_IMAGE_MODEL=doubao-seedream-5-0-pro-260628` | ✅ 可用（背景/舞台/演示物件） |
+| 文本/代码主模型 | `LLM_PROVIDER=deepseek` + `DEEPSEEK_MODEL=deepseek-flash`（默认） | ✅ 可用；可在模型配置页切换 `ark` / `openai_compatible` |
+| 文本备选/A-B | `LLM_PROVIDER=ark` + `ARK_MODEL_STRONG=doubao-seed-2-1-pro-260915` | ✅ 可用 |
+| 自定义文本模型 | `LLM_PROVIDER=openai_compatible` + `CUSTOM_LLM_BASE_URL/MODEL/API_KEY` | ✅ OpenAI 兼容 `/chat/completions`，Key 可留空 |
+| 图像素材 | `IMAGE_PROVIDER=ark` + `ARK_IMAGE_MODEL=doubao-seedream-5-0-pro-260628`（默认） | ✅ 可用（背景/舞台/演示物件）；可切换自定义 OpenAI 兼容图像服务 / `mock` |
 | 视觉检查 | — | 质检模块已移除，成片与图片由用户自行检查 |
-| TTS | `TTS_PROVIDER=indextts2` + `data/assets/voice/indextts2/` | ✅ 本地 IndexTTS2 zero-shot |
+| TTS | `TTS_PROVIDER=indextts2` + `data/assets/voice/indextts2/` | ✅ 本地 IndexTTS2 zero-shot（不在模型配置页切换） |
 | 对齐 | `ALIGN_LEVEL=sentence`（默认）/ `char` + `ALIGN_MODEL_DIR` | ✅ 默认句级；字级可选 |
+
+- 模型配置页（Web 侧栏「模型配置」，接口前缀 `/api/v1/model-config`）以供应商列表管理多套配置，保存到 `data/model_profiles.json`；点击「启用」时把该配置写入本地 `.env`，API 与 Celery worker 的后续任务按 `.env` 的 mtime 自动热加载，无需重启；API Key 只写不读回明文。
+- 非 DeepSeek 供应商走标准 OpenAI 兼容协议，不发送 DeepSeek 特有的 `thinking` 与 `response_format: json_object`；联网图片搜索 `deepseek_web_search` 仅在 `LLM_PROVIDER=deepseek` 时可用，其他供应商自动跳过。
 
 - DeepSeek Base URL：`https://api.deepseek.com`
 - 火山方舟 Base URL：`https://ark.cn-beijing.volces.com/api/v3`

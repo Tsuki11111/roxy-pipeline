@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
+import threading
+from pathlib import Path
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE_PATH = PROJECT_ROOT / ".env"
 
 
 class Settings(BaseSettings):
@@ -43,13 +47,21 @@ class Settings(BaseSettings):
     llm_metrics_enabled: bool = True
     deepseek_thinking_enabled: bool = False
     deepseek_reasoning_effort: str = "high"
+    custom_llm_base_url: str = ""
+    custom_llm_api_key: str = ""
+    custom_llm_model: str = ""
 
     # Image generation (Seedream). IMAGE_PROVIDER=mock can be used when the
     # Ark image model is not enabled.
     image_provider: str = "ark"
     ark_api_key: str = ""
     ark_base_url: str = "https://ark.cn-beijing.volces.com/api/v3"
+    ark_model_strong: str = ""
+    ark_model_vision: str = ""
     ark_image_model: str = "doubao-seedream-5-0-pro-260628"
+    custom_image_base_url: str = ""
+    custom_image_api_key: str = ""
+    custom_image_model: str = ""
     image_size: str = "1080x1920"
     image_candidates: int = 4
     asset_agent_tmp_dir: str = "./tmp/asset_agent"
@@ -129,6 +141,63 @@ class Settings(BaseSettings):
     asset_root: str = "./data/assets"
 
 
-@lru_cache(maxsize=1)
+def normalize_provider_id(value: str | None) -> str:
+    return (value or "").strip().lower().replace("-", "_")
+
+
+def active_llm_model(settings: Settings) -> str:
+    provider = normalize_provider_id(settings.llm_provider)
+    if provider == "ark":
+        return settings.ark_model_strong
+    if provider == "openai_compatible":
+        return settings.custom_llm_model
+    return settings.deepseek_model
+
+
+def active_image_model(settings: Settings) -> str:
+    provider = normalize_provider_id(settings.image_provider)
+    if provider == "mock":
+        return "mock"
+    if provider == "openai_compatible":
+        return settings.custom_image_model
+    return settings.ark_image_model
+
+
+def active_image_provider_label(settings: Settings) -> str:
+    provider = normalize_provider_id(settings.image_provider)
+    if provider == "ark":
+        return "volcengine"
+    if provider == "openai_compatible":
+        return "openai_compatible"
+    return "mock"
+
+
+_settings_lock = threading.Lock()
+_settings_cache: Settings | None = None
+_settings_cache_key: tuple[str, int, int] | None = None
+
+
+def _env_stamp(path: Path) -> tuple[str, int, int]:
+    try:
+        stat = path.stat()
+        return (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return (str(path), -1, -1)
+
+
 def get_settings() -> Settings:
-    return Settings()
+    global _settings_cache, _settings_cache_key
+    path = Path(ENV_FILE_PATH)
+    key = _env_stamp(path)
+    with _settings_lock:
+        if _settings_cache is None or _settings_cache_key != key:
+            _settings_cache = Settings(_env_file=str(path))
+            _settings_cache_key = key
+        return _settings_cache
+
+
+def clear_settings_cache() -> None:
+    global _settings_cache, _settings_cache_key
+    with _settings_lock:
+        _settings_cache = None
+        _settings_cache_key = None

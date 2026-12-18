@@ -17,7 +17,7 @@ from app.agents.script.validation import (
     validate_optimized_lines,
     validate_script,
 )
-from app.core.config import get_settings
+from app.core.config import active_llm_model, get_settings
 from app.models.core import Episode, EpisodeStatus, ScriptLine, Series
 from app.providers.llm import LLMClient, build_llm
 from app.providers.llm_metrics import llm_episode_scope
@@ -162,7 +162,7 @@ async def optimize_script(
         meta = dict(episode.script_meta or {})
         meta["optimization"] = {
             "applied_at": datetime.now(timezone.utc).isoformat(),
-            "model": settings.deepseek_model,
+            "model": active_llm_model(settings),
             "changed_count": changed,
             "instructions": instructions,
             "validation": validation.model_dump(),

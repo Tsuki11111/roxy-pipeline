@@ -10,7 +10,16 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import app.models  # noqa: F401 - register SQLAlchemy models
-from app.api.routes import assets, episodes, health, script_lines, series, shots, styles
+from app.api.routes import (
+    assets,
+    episodes,
+    health,
+    model_config,
+    script_lines,
+    series,
+    shots,
+    styles,
+)
 from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import engine
@@ -39,6 +48,7 @@ app.include_router(script_lines.router)
 app.include_router(shots.router)
 app.include_router(assets.router)
 app.include_router(styles.router)
+app.include_router(model_config.router)
 
 
 dist_dir = Path(settings.frontend_dist_dir).resolve()
