@@ -91,9 +91,9 @@ async def build_package(session: AsyncSession, episode: Episode) -> dict:
         raise ValueError("episode has no rendered video")
     if not episode.render_spec:
         raise ValueError("episode has no render spec")
-    series = await session.get(Series, episode.series_id)
-    if series is None:
-        raise LookupError("series not found")
+    series = (
+        await session.get(Series, episode.series_id) if episode.series_id else None
+    )
 
     spec = EpisodeSpec.model_validate(episode.render_spec)
     timeline = build_timeline(spec)
@@ -134,8 +134,8 @@ async def build_package(session: AsyncSession, episode: Episode) -> dict:
 
     metadata = {
         "episode_id": episode.id,
-        "series_id": series.id,
-        "series_name": series.name,
+        "series_id": series.id if series is not None else None,
+        "series_name": series.name if series is not None else None,
         "title": episode.title,
         "duration_ms": timeline.total_ms,
         "fps": spec.fps,

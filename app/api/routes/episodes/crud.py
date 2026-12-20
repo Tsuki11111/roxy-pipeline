@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.series import cleanup_empty_series
 from app.db.session import get_session
 from app.models.core import (
     Episode,
@@ -25,7 +26,7 @@ from app.models.core import (
 )
 from app.providers.llm_metrics import get_cache_metrics
 from app.render.progress import get_render_progress
-from app.schemas.core import EpisodeCacheMetricsRead, EpisodeCreate, EpisodeRead
+from app.schemas.core import EpisodeCacheMetricsRead, EpisodeCreate, EpisodeRead, EpisodeUpdate
 
 router = APIRouter(prefix="/api/v1/episodes", tags=["episodes"])
 
@@ -34,9 +35,10 @@ async def create_episode(
     payload: EpisodeCreate,
     session: AsyncSession = Depends(get_session),
 ) -> Episode:
-    series = await session.get(Series, payload.series_id)
-    if series is None:
-        raise HTTPException(status_code=404, detail="series not found")
+    if payload.series_id is not None:
+        series = await session.get(Series, payload.series_id)
+        if series is None:
+            raise HTTPException(status_code=404, detail="series not found")
     episode = Episode(
         series_id=payload.series_id,
         title=payload.title,
@@ -44,6 +46,30 @@ async def create_episode(
         status=EpisodeStatus.DRAFT,
     )
     session.add(episode)
+    await session.commit()
+    await session.refresh(episode)
+    return episode
+
+
+@router.patch("/{episode_id}", response_model=EpisodeRead)
+async def update_episode(
+    episode_id: str,
+    payload: EpisodeUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> Episode:
+    episode = await session.get(Episode, episode_id, with_for_update=True)
+    if episode is None:
+        raise HTTPException(status_code=404, detail="episode not found")
+    if payload.series_id is not None:
+        series = await session.get(Series, payload.series_id)
+        if series is None:
+            raise HTTPException(status_code=404, detail="series not found")
+    old_series_id = episode.series_id
+    if payload.series_id != old_series_id:
+        episode.series_id = payload.series_id
+        await session.flush()
+        if old_series_id is not None:
+            await cleanup_empty_series(session, old_series_id)
     await session.commit()
     await session.refresh(episode)
     return episode
@@ -81,6 +107,7 @@ async def delete_episode(
             status_code=409, detail="episode is running; cancel it first"
         )
 
+    old_series_id = episode.series_id
     for model in (
         LineAudio,
         OutboxEvent,
@@ -92,6 +119,9 @@ async def delete_episode(
     ):
         await session.execute(delete(model).where(model.episode_id == episode_id))
     await session.delete(episode)
+    await session.flush()
+    if old_series_id is not None:
+        await cleanup_empty_series(session, old_series_id)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

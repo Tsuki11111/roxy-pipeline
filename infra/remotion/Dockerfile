@@ -18,8 +18,6 @@ WORKDIR /app
 COPY infra/remotion/template/package.json infra/remotion/template/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force
-COPY infra/remotion/template/ ./
-COPY infra/remotion/fonts.conf /etc/fonts/conf.d/99-roxy-zh-cn.conf
 
 RUN useradd -u 10001 -m appuser \
     && mkdir -p /home/appuser/.cache \
@@ -27,5 +25,8 @@ RUN useradd -u 10001 -m appuser \
 USER appuser
 ENV TMPDIR=/tmp
 RUN npx --no-install remotion browser ensure
+
+COPY --chown=appuser:appuser infra/remotion/template/ ./
+COPY infra/remotion/fonts.conf /etc/fonts/conf.d/99-roxy-zh-cn.conf
 
 CMD ["node", "/app/scripts/validate.mjs"]

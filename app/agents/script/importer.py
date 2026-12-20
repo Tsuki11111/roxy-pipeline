@@ -12,6 +12,7 @@ from app.agents.script.optimizer import optimize_script
 from app.agents.script.prompts import load_prompt, load_system_prompt
 from app.agents.script.utils import (
     load_lines,
+    load_series,
     section_labels_for,
     validate_episode,
 )
@@ -22,7 +23,7 @@ from app.agents.script.validation import (
 )
 from app.core.config import get_settings
 from app.core.speech import estimate_duration_s
-from app.models.core import Episode, EpisodeStatus, ScriptLine, Series
+from app.models.core import Episode, EpisodeStatus, ScriptLine
 from app.providers.llm import LLMClient, build_llm
 from app.providers.llm_metrics import llm_episode_scope
 
@@ -66,7 +67,7 @@ async def import_article(
             f"(max {settings.script_article_max_chars})"
         )
 
-    series = await session.get(Series, episode.series_id)
+    series = await load_series(session, episode)
     labels = section_labels_for(series)
     original_status = episode.status
     episode.status = EpisodeStatus.SCRIPTING

@@ -31,6 +31,7 @@ class SeriesCreate(BaseModel):
     watermark: str = ""
     template_version: str = "v1"
     non_commercial: bool = True
+    episode_ids: list[str] = Field(min_length=1)
 
 
 class SeriesRead(BaseModel):
@@ -45,19 +46,24 @@ class SeriesRead(BaseModel):
     template_version: str
     non_commercial: bool
     created_at: datetime
+    episode_count: int = 0
 
 
 class EpisodeCreate(BaseModel):
-    series_id: str
+    series_id: str | None = None
     title: str = Field(min_length=1, max_length=300)
     topic: str = ""
+
+
+class EpisodeUpdate(BaseModel):
+    series_id: str | None
 
 
 class EpisodeRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
-    series_id: str
+    series_id: str | None
     title: str
     topic: str
     style_ids: list[str] = Field(default_factory=list)
@@ -374,6 +380,7 @@ class RemotionEpisodeRead(BaseModel):
     style_ids: list[str] = Field(default_factory=list)
     group_styles: dict[str, str] = Field(default_factory=dict)
     meta: dict | None
+    visual_plan: dict | None = None
     shots: list[RemotionShotRead]
 
 

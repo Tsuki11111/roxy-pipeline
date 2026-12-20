@@ -6,6 +6,7 @@ os.environ.setdefault("MINIO_UPLOAD_ENABLED", "false")
 os.environ.setdefault("LLM_METRICS_ENABLED", "false")
 os.environ.setdefault("REMOTION_PROGRESS_ENABLED", "false")
 os.environ.setdefault("RENDER_PROGRESS_ENABLED", "false")
+os.environ.setdefault("REMOTION_VISUAL_PLAN_ENABLED", "false")
 
 import pytest
 import pytest_asyncio
@@ -58,6 +59,17 @@ async def session(db):
 
 @pytest_asyncio.fixture
 async def episode(client):
+    episode_response = await client.post(
+        "/api/v1/episodes",
+        json={
+            "title": "M1.2 测试期",
+            "topic": "渲染队列",
+            "target_duration_s": 60,
+        },
+    )
+    assert episode_response.status_code == 201, episode_response.text
+    episode = episode_response.json()
+
     series_response = await client.post(
         "/api/v1/series",
         json={
@@ -65,19 +77,10 @@ async def episode(client):
             "section_labels": ["问题", "解决", "结尾"],
             "character_pack_id": "placeholder",
             "watermark": "test",
+            "episode_ids": [episode["id"]],
         },
     )
     assert series_response.status_code == 201, series_response.text
     series = series_response.json()
-
-    episode_response = await client.post(
-        "/api/v1/episodes",
-        json={
-            "series_id": series["id"],
-            "title": "M1.2 测试期",
-            "topic": "渲染队列",
-            "target_duration_s": 60,
-        },
-    )
-    assert episode_response.status_code == 201, episode_response.text
-    return series, episode_response.json()
+    episode["series_id"] = series["id"]
+    return series, episode

@@ -25,11 +25,25 @@ from app.agents.remotion.models import (
     ShotCodeOutput,
 )
 from app.agents.remotion.prompts import (
+    load_pattern,
     load_prompt,
     load_skill,
     load_style_guide,
     load_system_prompt,
     prompt_hash,
+)
+from app.agents.remotion.patterns import get_pattern
+from app.agents.remotion.planner import (
+    VisualPlan,
+    VisualPlanError,
+    fallback_visual_plan,
+    generate_visual_plan,
+    plan_global_context,
+    plan_input_hash,
+    plan_neighbors,
+    plan_section_context,
+    plan_shot_context,
+    validate_visual_plan,
 )
 from app.agents.remotion.progress import (
     increment_codegen_progress,
@@ -61,7 +75,6 @@ from app.models.core import (
     NodeStatus,
     RemotionShot,
     ScriptLine,
-    Series,
     Shot,
 )
 from app.providers.llm import LLMTruncatedError, build_llm
@@ -235,6 +248,36 @@ def _check_continuity(code: str, payload: dict) -> str | None:
     return None
 
 
+def _check_motifs(code: str, payload: dict) -> None:
+    shot_plan = payload.get("shot_plan")
+    if not isinstance(shot_plan, dict):
+        return
+    motif_ids = shot_plan.get("motif_ids")
+    if not isinstance(motif_ids, list):
+        return
+    missing: list[str] = []
+    for raw in motif_ids:
+        motif_id = str(raw).strip()
+        if not motif_id:
+            continue
+        if (
+            f'data-motif="{motif_id}"' in code
+            or f"data-motif='{motif_id}'" in code
+        ):
+            continue
+        if re.search(r"data-motif=\{[^}]+\}", code) and re.search(
+            rf"""(['"`]){re.escape(motif_id)}\1""", code
+        ):
+            continue
+        missing.append(motif_id)
+    if missing:
+        raise RemotionPolicyError(
+            "视觉规划要求出现母题 "
+            + "、".join(missing)
+            + '，请按全片规划造型绘制，并在对应节点加 data-motif="<母题 id>" 标记。'
+        )
+
+
 def _sha_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -375,6 +418,10 @@ def _shot_payload(
     checksums: dict[str, str],
     previous_tail: str,
     style: StyleSpec | None = None,
+    visual_plan: dict[str, Any] | None = None,
+    shot_plan: dict[str, Any] | None = None,
+    section_plan: dict[str, Any] | None = None,
+    neighbors: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     shot = item.shot
     relevant: set[str] = {shot.bg or spec.background, shot.floor or spec.floor}
@@ -456,6 +503,10 @@ def _shot_payload(
         ],
         "previous_tail": previous_tail,
         "continuity": continuity,
+        "visual_plan": visual_plan,
+        "shot_plan": shot_plan,
+        "section_plan": section_plan,
+        "neighbors": neighbors,
         "assets": assets,
     }
 
@@ -531,18 +582,59 @@ async def _generate_one(
     instruction: str = "",
     current_code: str = "",
 ) -> ShotCodeOutput:
+    shot_plan = payload.get("shot_plan")
+    if not isinstance(shot_plan, dict):
+        shot_plan = {}
+    visual_plan = payload.get("visual_plan")
+    neighbors = payload.get("neighbors")
+    pattern_id = str(shot_plan.get("pattern") or "")
+    pattern_spec = get_pattern(pattern_id)
+    if pattern_spec is not None:
+        pattern_name = pattern_spec.name
+        pattern_recipe = load_pattern(pattern_id)
+    else:
+        pattern_name = "未指定构图模式"
+        pattern_recipe = (
+            "（本镜头没有指定构图模式，请按全片视觉规划、剧集上下文和当前风格指南自行组织画面。）"
+        )
+    shot_prompt_payload = {
+        key: value
+        for key, value in payload.items()
+        if key not in {"visual_plan", "shot_plan", "section_plan", "neighbors"}
+    }
     prompt = load_prompt(
         "generate_shot.md",
         title=context["title"],
         topic=context["topic"],
         summary=context["summary"],
         outline=context["outline"],
-        shot_json=json.dumps(payload, ensure_ascii=False, indent=2),
+        shot_json=json.dumps(shot_prompt_payload, ensure_ascii=False, indent=2),
         assets_json=json.dumps(payload["assets"], ensure_ascii=False, indent=2),
         previous_tail=payload["previous_tail"] or "无",
         error_feedback=error_feedback or "无",
         component_name=payload["component_name"],
         style_guide=style_guide or "（未指定，按默认 Claude 暖纸风格）",
+        visual_plan_json=(
+            json.dumps(visual_plan, ensure_ascii=False, indent=2)
+            if visual_plan
+            else "无（未启用全片视觉规划，按镜头内容自主构图）"
+        ),
+        shot_plan_json=(
+            json.dumps(
+                {"shot": shot_plan, "section": payload.get("section_plan")},
+                ensure_ascii=False,
+                indent=2,
+            )
+            if shot_plan
+            else "无"
+        ),
+        pattern_name=pattern_name,
+        pattern_recipe=pattern_recipe,
+        neighbors_json=(
+            json.dumps(neighbors, ensure_ascii=False, indent=2)
+            if neighbors
+            else "无"
+        ),
     )
     if instruction:
         prompt = (
@@ -598,6 +690,7 @@ async def _generate_one(
     _check_character_motion(code, payload)
     _check_layering(code)
     _check_layout(code, payload)
+    _check_motifs(code, payload)
     return result.model_copy(update={"code": code})
 
 
@@ -710,6 +803,7 @@ def _meta_from_rows(
         model=active_llm_model(settings),
         skill_hash=hashlib.sha256(load_skill().encode("utf-8")).hexdigest(),
         prompt_hash=prompt_hash(),
+        visual_plan_hash=episode.visual_plan_hash,
         style_ids=style_ids,
         group_styles=group_styles,
         generated_at=datetime.now(timezone.utc).isoformat(),
@@ -734,9 +828,6 @@ async def generate_remotion_code(
     if not settings.remotion_enabled:
         raise RemotionRequestError("Remotion rendering is disabled")
 
-    series = await session.get(Series, episode.series_id)
-    if series is None:
-        raise RemotionError("series not found")
     lines = list(
         await session.scalars(
             select(ScriptLine)
@@ -790,10 +881,73 @@ async def generate_remotion_code(
         for style_id in {*shot_styles.values(), DEFAULT_STYLE_ID}
     }
 
+    shot_infos = [
+        {
+            "seq": int(item.shot.seq),
+            "shot_id": item.shot.shot_id,
+            "section": item.shot.section or "",
+            "narration": item.shot.narration or "",
+            "card": (
+                {"type": item.shot.card.type, "text": item.shot.card.text}
+                if item.shot.card is not None
+                else None
+            ),
+            "has_character": item.shot.character is not None,
+            "character_position": (
+                item.shot.character.position if item.shot.character else None
+            ),
+            "continuity_group": item.shot.continuity_group or None,
+            "scene": item.shot.scene or None,
+            "line_count": len(item.shot.lines),
+        }
+        for item in timeline.shots
+    ]
+    llm = build_llm()
+    active_plan: VisualPlan | None = None
+    if settings.remotion_visual_plan_enabled:
+        expected_seqs = [info["seq"] for info in shot_infos]
+        plan_hash = plan_input_hash(context, shot_infos, model)
+        if (
+            isinstance(episode.visual_plan, dict)
+            and episode.visual_plan_hash == plan_hash
+        ):
+            try:
+                active_plan = validate_visual_plan(
+                    episode.visual_plan, expected_seqs
+                )
+            except VisualPlanError as exc:
+                logger.warning(
+                    "cached visual plan invalid episode=%s error=%s",
+                    episode_id,
+                    exc,
+                )
+                active_plan = None
+        if active_plan is None:
+            try:
+                with llm_episode_scope(episode_id):
+                    active_plan = await generate_visual_plan(
+                        llm,
+                        context=context,
+                        shot_infos=shot_infos,
+                        max_tokens=settings.remotion_plan_max_tokens,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "visual plan generation failed; using fallback episode=%s error=%s",
+                    episode_id,
+                    exc,
+                )
+                active_plan = fallback_visual_plan(context, shot_infos)
+            episode.visual_plan = active_plan.model_dump()
+            episode.visual_plan_hash = plan_hash
+            await session.flush()
+    plan_global = plan_global_context(active_plan) if active_plan else None
+
     payloads: list[dict] = []
     previous_tail = ""
     for item in timeline.shots:
         style_id = shot_styles.get(item.shot.shot_id, DEFAULT_STYLE_ID)
+        seq = int(item.shot.seq)
         payload = _shot_payload(
             item,
             spec=spec,
@@ -801,6 +955,12 @@ async def generate_remotion_code(
             checksums=checksums,
             previous_tail=previous_tail,
             style=effective_style(style_id),
+            visual_plan=plan_global,
+            shot_plan=plan_shot_context(active_plan, seq),
+            section_plan=plan_section_context(
+                active_plan, item.shot.section or ""
+            ),
+            neighbors=plan_neighbors(active_plan, seq),
         )
         if item.shot.shot_id in web_index:
             restored = restore_web_images(workdir, web_index[item.shot.shot_id])
@@ -832,7 +992,6 @@ async def generate_remotion_code(
         groups.setdefault(str(group_key), []).append(payload)
 
     await start_codegen_progress(episode_id, len(payloads))
-    llm = build_llm()
     if hasattr(llm, "thinking_enabled"):
         llm.thinking_enabled = bool(settings.remotion_thinking_enabled)
     if hasattr(llm, "reasoning_effort"):
@@ -847,7 +1006,8 @@ async def generate_remotion_code(
         if isinstance(error, LLMTruncatedError):
             parts.append(
                 "上一次输出超过 max_tokens 被截断。请严格精简：单镜头 TSX 代码"
-                "≤7000 字符 / 180 行，删除重复图形、冗长数组和多余样式，"
+                "≤7000 字符 / 180 行，可复用 ../components/motion、Glyph、shapes "
+                "缩短代码，删除重复图形、冗长数组和多余样式，"
                 "只保留必要元素；只输出一个合法 JSON 对象，不要解释。"
             )
         else:

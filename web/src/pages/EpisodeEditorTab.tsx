@@ -35,30 +35,12 @@ import type {
   Shot,
   StoryboardRead,
 } from "../types";
-import { CARD_LABELS, formatDuration, RENDER_PHASE_LABELS } from "../ui";
+import { formatDuration, RENDER_PHASE_LABELS } from "../ui";
 
 const POSITION_OPTIONS = [
   { value: "left", label: "左侧" },
   { value: "right", label: "右侧" },
   { value: "center", label: "居中" },
-];
-const BG_OPTIONS = [
-  { value: "paper", label: "纸纹浅色" },
-  { value: "paper_dark", label: "纸纹深色" },
-  { value: "desk", label: "木桌" },
-];
-const MOTION_OPTIONS = [
-  { value: "none", label: "静止" },
-  { value: "idle_breathe", label: "待机呼吸" },
-  { value: "card_pop", label: "卡片弹出" },
-  { value: "subtle_pan", label: "轻微平移" },
-];
-const MOVE_OPTIONS = [
-  { value: "none", label: "无（默认方向）" },
-  { value: "slide_in_left", label: "从左侧冲入" },
-  { value: "slide_in_right", label: "从右侧冲入" },
-  { value: "shift_left", label: "向左微移" },
-  { value: "shift_right", label: "向右微移" },
 ];
 const OVERLAY_POSITIONS = [
   { value: "left", label: "左侧" },
@@ -281,7 +263,6 @@ export default function EpisodeEditorTab({
     if (!selected) return;
     const overlay = (selected.card_payload?.overlay ?? {}) as Record<string, any>;
     form.setFieldsValue({
-      card_type: selected.card_type,
       card_text:
         selected.card_payload?.text ??
         lineByShot.get(selected.script_line_id) ??
@@ -294,9 +275,6 @@ export default function EpisodeEditorTab({
       character_height: selected.card_payload?.character_height ?? 1000,
       character_scale: selected.card_payload?.character_scale ?? 1,
       character_bottom: selected.card_payload?.character_bottom ?? 52,
-      bg: selected.bg,
-      motion: selected.card_payload?.motion ?? "idle_breathe",
-      move: selected.card_payload?.move ?? "none",
       overlay_image: overlay.image ?? undefined,
       overlay_position: overlay.position ?? "center",
       overlay_width_px: overlay.width_px ?? 420,
@@ -335,13 +313,6 @@ export default function EpisodeEditorTab({
     }
     return options;
   }, [characterAssets, selected?.character_image]);
-
-  const bgOptions = useMemo(() => {
-    if (selected?.bg && !BG_OPTIONS.some((option) => option.value === selected.bg)) {
-      return [...BG_OPTIONS, { value: selected.bg, label: selected.bg }];
-    }
-    return BG_OPTIONS;
-  }, [selected?.bg]);
 
   const propOptions = useMemo(() => {
     const options = propAssets.map((asset) => ({
@@ -533,7 +504,6 @@ export default function EpisodeEditorTab({
     setSaving(true);
     try {
       await api.updateShot(selected.id, {
-        card_type: values.card_type,
         card_text: values.card_text,
         character_image: values.character_image || null,
         character_position: values.character_image
@@ -542,9 +512,6 @@ export default function EpisodeEditorTab({
         character_height: values.character_height,
         character_scale: values.character_scale,
         character_bottom: values.character_bottom,
-        bg: values.bg,
-        motion: values.motion,
-        move: values.move,
         overlay_image: values.overlay_image || null,
         overlay_position: values.overlay_position || "center",
         overlay_width_px: values.overlay_width_px ?? 420,
@@ -973,23 +940,6 @@ export default function EpisodeEditorTab({
               onValuesChange={() => setDirty(true)}
             >
               <Space size={16} style={{ width: "100%" }} align="start" wrap>
-                <Form.Item name="card_type" label="卡片类型" style={{ width: 180 }}>
-                  <Select
-                    options={Object.entries(CARD_LABELS).map(([value, label]) => ({
-                      value,
-                      label,
-                    }))}
-                  />
-                </Form.Item>
-                <Form.Item name="bg" label="背景" style={{ width: 180 }}>
-                  <Select options={bgOptions} />
-                </Form.Item>
-                <Form.Item name="motion" label="动作" style={{ width: 180 }}>
-                  <Select options={MOTION_OPTIONS} />
-                </Form.Item>
-                <Form.Item name="move" label="入场方向" style={{ width: 180 }}>
-                  <Select options={MOVE_OPTIONS} />
-                </Form.Item>
                 <Form.Item label="镜头时长" style={{ width: 180 }}>
                   <Input
                     value={`${(selected.duration_ms / 1000).toFixed(2)} 秒`}
@@ -1000,8 +950,8 @@ export default function EpisodeEditorTab({
 
               <Form.Item
                 name="card_text"
-                label="卡片文案"
-                extra="只影响画面中的卡片，不改旁白和配音。"
+                label="画面文案"
+                extra="只影响画面中的文字内容，不改旁白和配音。"
               >
                 <Input.TextArea rows={2} maxLength={500} showCount />
               </Form.Item>

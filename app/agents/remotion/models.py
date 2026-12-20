@@ -33,6 +33,7 @@ class RemotionEpisodeMeta(BaseModel):
     model: str | None = None
     skill_hash: str | None = None
     prompt_hash: str | None = None
+    visual_plan_hash: str | None = None
     style_ids: list[str] = Field(default_factory=list)
     group_styles: dict[str, str] = Field(default_factory=dict)
     generated_at: str | None = None

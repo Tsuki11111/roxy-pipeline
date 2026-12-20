@@ -34,6 +34,7 @@ description: 为单个分镜生成可编译的 Remotion/React 镜头组件（自
   - `Stage`：当前集视频风格背景（由 Python 注入的 `StyleProvider` 自动换肤：默认 Claude 暖纸，其他风格按「当前视频风格指南」呈现）；直接包 children，不要传 `bg`/`floor`，不要自己铺满屏背景。
   - `Character`：立绘；`src` 用资产清单里的 `staticFile` 名，支持 `side`（left/center/right）/`height`/`bottom`/`offsetX`/`opacity`/`blur`/`scale`/`rotate`。
   - `Overlay`、`Progress`、`AgentLoop`、`ToolChips`、`RobotIcon`。
+  - 基础件（可选，推荐用来减少重复）：`../components/motion` 导出 `enterStyle/ip/sp/EASE_OUT/EASE_INOUT`；`../components/Glyph` 导出 `<Glyph name="..." size={...} color={...} />`（统一线性图标，可加 `data-*`/`style`；可用 name：`plane, ticket, chat, robot, warning, gear, db, tool, lock, shield, eye, chart, brake, car, gas, map, check, cross, clock, code, box, network, brain, book, plug, layers, search, flag, users, user, flow, refresh, spark, key, door, building, target, play`，不要使用列表外的名称）；`../components/shapes` 导出 `<Arrow/>`/`<Connector/>`/`<Rule/>`；`useEpisodeStyle().tokens` 提供 `bg/surface/ink/inkSoft/line/accent/accent2/accent3/success/warning/danger/radius/borderWidth/shadow/fontDisplay/fontBody/fontMono` 语义 tokens。这些只是基础件，画面仍需按当前风格指南原生绘制，禁止套统一卡片。
 - **字体必须从 `../theme` 导入**：正文/无衬线用 `FONT_FAMILY`，衬线/宋体用 `FONT_SERIF`，等宽/数据流/像素感用 `FONT_MONO`。不要自己写字体栈（如 `"Noto Sans SC"`、`system-ui`、`PingFang SC`、`Inter`、`Georgia`、`monospace`）；沙箱只装了 Noto CJK，这些名字不存在会回落到日文字形，导致“复”“门”等中文渲染出错。风格差异用字号、字重、颜色、描边、字距和排版体现，不要换字体族。
 - **不要使用任何统一卡片组件**：`PaperCard`/`Card`/`Board`/`Label`/`Caption`/`TerminalCard` 全部已移除或禁用；不要 import 或使用它们。画面文字直接用 JSX/SVG 按当前风格指南绘制。
 - **不要自己画底部字幕**：Python 会在 Root 里统一叠加 `SubtitleTrack`（bottom 40）。生成代码不要 import `Subtitle`，也不要在 y > 940 放文字或图表。
@@ -44,10 +45,18 @@ description: 为单个分镜生成可编译的 Remotion/React 镜头组件（自
 
 ## 代码规模
 
-- 单个镜头代码控制在 **240 行以内**，硬上限 320 行；`code` 字符串不超过 **9000 字符**。
-- 输出超长会被截断，整镜头作废；宁可少画几个元素，也不要堆砌。
+- 单个镜头代码控制在 **150 行以内**，硬上限 **180 行**；`code` 字符串不超过 **7000 字符**。
+- 输出超长会被截断，整镜头作废；优先用 `../components/motion`、`../components/Glyph`、`../components/shapes` 和 `.map()` 缩短代码，宁可少画几个元素，也不要堆砌。
 - 不要硬编码几十个坐标/粒子/路径点；用循环、公式或 `Array.from({length: n})` 生成。
 - 只写这个镜头实际用到的代码，不留未使用的组件、变量或大段注释。
+
+## 全片视觉规划与构图模式（强约束）
+
+- 输入里的 `visual_plan` 是全片共享的视觉主线和母题，`shot_plan` 是本镜头的角色、构图模式、画面概念、必须出现的元素与母题，`section_plan` 是当前章节关键画面，`neighbors` 是相邻镜头规划摘要（仅用于衔接）。
+- 按 `shot_plan.pattern` 采用用户消息中给出的同名「构图模式配方」：模式决定构图结构，当前视频风格指南决定材质/配色/字体；两者冲突时构图服从模式、视觉语言服从风格指南。
+- `must_show` 里列出的具体元素必须出现在画面里；`shot_plan.motif_ids` 指定的母题必须按 `visual_plan.motifs` 的 `appearance` 与 `color_role` 复用，对应节点加 `data-motif="<母题 id>"`（生成服务会检查，缺失会打回重试）。
+- `text_policy` 为 `none` 时画面以图形/角色为主，尽量不放画面文字；`short` 放短标题或 2–4 行关键句；`full` 才承载较长的原文片段。任何情况都不得扩写原文、新增事实或数字。
+- 输入没有规划字段时，按剧集上下文与镜头自行组织画面，但仍遵守以下所有硬规则。
 
 ## 文字融入（强约束）
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.models.core import Episode, ScriptLine, Series, Shot, ShotLine
 from app.render.timeline import build_timeline
+from app.agents.script.validation import DEFAULT_SECTION_LABELS
 from app.agents.storyboard.grammar import load_character_assets
 from app.agents.storyboard.spec_builder import build_episode_spec, shot_cache_key
 
@@ -166,3 +167,10 @@ def test_shot_cache_key_is_stable_and_sensitive():
     first = shot_cache_key(**kwargs)
     assert first == shot_cache_key(**kwargs)
     assert first != shot_cache_key(**{**kwargs, "template_version": "v2"})
+
+
+def test_build_episode_spec_without_series_uses_defaults():
+    episode, _, lines, shots = make_rows()
+    spec = build_episode_spec(episode, None, lines, shots)
+    assert spec.section_labels == DEFAULT_SECTION_LABELS
+    assert spec.watermark == ""

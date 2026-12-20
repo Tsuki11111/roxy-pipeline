@@ -2,13 +2,13 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v1.25 |
+| 文档版本 | v1.29 |
 | 文档状态 | 本地单机方案已确认 |
-| 日期 | 2026-12-17 |
+| 日期 | 2026-12-20 |
 | 关联文档 | [需求分析文档](AI科普视频Agent系统需求分析文档.md)；[架构决策记录](decisions-architecture.md) |
 | 已确认约束 | Windows 单机运行；LLM 国内为主；TTS 用本地 IndexTTS2（可选组件），不做付费云 TTS；`deepseek-flash` 文本主模型 + 火山方舟备选/图像；质检模块已移除，成片由用户自行检查 |
 | 推荐方案 | 方案 A：Python 模块化单体 + 进程级拆分 + Celery；AI 子图用 LangGraph |
-| 变更说明 | v1.28（2026-12-17）：新增概览页 DeepSeek 缓存命中率实时仪表盘——`app/providers/llm_metrics.py` 用 Redis 记录每次 LLM 调用的命中/未命中 tokens、耗时与最近 20 条明细，按全站和本期（contextvar 归属 episode）聚合；新增 `GET /api/v1/episodes/{id}/cache-metrics`，前端概览卡片每 2 秒轮询显示仪表盘与最近调用表，Redis 不可用时降级；v1.27（2026-12-17）：修复 Remotion 中文字形回退日文问题——`theme.ts` 改用 Noto Sans/Serif/Mono CJK SC 优先字体栈，新增 `infra/remotion/fonts.conf` 在镜像内强制通用族优先简体中文字形，提示词/Skill/16 份风格指南统一要求从 `../theme` 导入字体常量、禁止自写字体栈；v1.26（2026-12-17）：取消 Remotion 统一卡片设计（删除 `PaperCard` 组件、`card_style` 排期与校验、6 variant × 4 tone 皮肤），16 份风格指南改为各自原生文字融入规范；文字由生成代码按当前风格直接绘制，与图形/背景同层，不再使用独立卡片叠层；`StyleProvider` 保留背景换肤，`prompt_hash` 因提示词变化失效旧镜头；v1.25（2026-12-17）：删除质检模块（规则 + DeepSeek 多模态视频质检）、`EpisodeStatus.QC`、`review` 表与 `episode.qc_meta`、`qc.episode` 任务、QC API 与前端质检 Tab；同时删除资产 AI 图片检查（`POST /assets/{id}/check`、`ASSET_AGENT_AUTO_CHECK`）；渲染完成直接 `RENDERING → READY`，成片与素材由用户自行检查；v1.24：取消后的视频期可通过 `POST /actions/resume` 恢复取消前阶段并续跑（`episode.cancelled_from` 记录原状态，旧数据按产物推断）；v1.23：新增渲染时 DeepSeek 联网图片搜索、渲染缓存 key 纳入注入后的网络图片，新增资产类型 `web_image`；v1.22：AI 生成脚本后估算时长（取消用户预设时长）；镜头允许 1–4 句合并、3–20 秒；新增 `shot_line`、`continuity_group`/`scene` 与同组串行视觉连续性；v1.21：移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署，改为 SQLite + 单 Redis（Celery broker）+ 本地文件系统，前端由 FastAPI 托管；v1.20：Remotion 成为唯一生产渲染器（`REMOTION_ONLY=true`），Playwright 仅保留测试/历史；新期配音/对齐后自动 codegen 再渲染，codegen 失败不再回退；v1.19：新期在配音/对齐完成后自动触发 Remotion codegen 再渲染（`REMOTION_AUTO_CODEGEN`），失败回退 Playwright；脚本单句上限 25→50 字；v1.18：Remotion 卡片、背景、字幕统一改为 Claude 暖纸风格（`PaperCard` 六种纸卡 × 四种纸色，暖纸舞台，纸墨字幕），删除终端卡/旧卡片组件；v1.17：Remotion 卡片改为 `TerminalCard` 二次元终端/代码块（terminal/editor/hud/console/snippet/chat × navy/purple/mint/rose），Python 按镜头排期约 1/3 纯演示、其余指定样式与切换配方（slide/zoom/flip/drop/reveal/push）；v1.16：Remotion 改为长段 `Board` 板书卡 + `<Sequence>` 演示分段，卡片切换使用大幅位移/缩放/旋转；禁用 `Card`/`Label`/`Caption` 作为画面文字；v1.15：新增 M6 Remotion 逐镜头代码生成 Agent，Remotion 取代 Playwright 成为默认镜头渲染器（Playwright 保留回退），新增 Docker 沙箱、镜头级 code hash 与 `remotion_shot` 表；v1.14：编辑器新增独立贴图层、图片上传与 Seedream 生成（DeepSeek 写提示词）；v1.13：新增分镜时间线编辑器、成片视频流与视觉编辑重渲染接口，`PATCH /shots` 支持卡片文案与逐镜头背景；v1.12：默认改为句级对齐（`ALIGN_LEVEL=sentence`），字幕整句显示，字级 wav2vec2 对齐改为可选；v1.11：移除按主题生成脚本（`script_graph` / topic 模块 / confirm-topic / retry-script / regenerate-script），脚本唯一来源改为文章导入 + 可选润色；新增取消/删除期接口；v1.10：新增文稿生活化润色 Agent 与 Web 控制台；v1.9：新增半身反应镜头与角色滑入、输出时间戳目录与 MinIO 上传；v1.8：新增 Asset Agent（文本→无文字演示素材，reuse_key 复用，暂不引入 RAG）；v1.7：新增 M5.1 局部修改、镜头缓存、续跑与发布包；v1.6：新增 M4.3 规则 + DeepSeek 多模态质检与 review 报告；v1.5：新增 M4.2 字级强制对齐与字幕时间锚点；v1.4：TTS 改为本地 IndexTTS2 zero-shot（ADR-007）；v1.3：按实测调整模型路由（flash 主模型），新增 Seedream 素材生成与 HTML 卡片边界；v1.2：补充 LLM 账号约束；v1.1：补充 LangGraph；v1.0：初版 |
+| 变更说明 | v1.29（2026-12-20）：Remotion 模板基础件（P1）——16 种风格语义 tokens + `motion.ts`/`Glyph.tsx`/`shapes.tsx`，风格指南与 Skill/提示词同步；全片视觉规划（P2）——`planner.py` 一次规划写入 `episode.visual_plan`/`visual_plan_hash`，8 种构图模式配方注入逐镜头生成，支持缓存、局部重生成与失败降级，`GET /episodes/{id}/remotion` 返回 `visual_plan`；v1.28（2026-12-17）：新增概览页 DeepSeek 缓存命中率实时仪表盘——`app/providers/llm_metrics.py` 用 Redis 记录每次 LLM 调用的命中/未命中 tokens、耗时与最近 20 条明细，按全站和本期（contextvar 归属 episode）聚合；新增 `GET /api/v1/episodes/{id}/cache-metrics`，前端概览卡片每 2 秒轮询显示仪表盘与最近调用表，Redis 不可用时降级；v1.27（2026-12-17）：修复 Remotion 中文字形回退日文问题——`theme.ts` 改用 Noto Sans/Serif/Mono CJK SC 优先字体栈，新增 `infra/remotion/fonts.conf` 在镜像内强制通用族优先简体中文字形，提示词/Skill/16 份风格指南统一要求从 `../theme` 导入字体常量、禁止自写字体栈；v1.26（2026-12-17）：取消 Remotion 统一卡片设计（删除 `PaperCard` 组件、`card_style` 排期与校验、6 variant × 4 tone 皮肤），16 份风格指南改为各自原生文字融入规范；文字由生成代码按当前风格直接绘制，与图形/背景同层，不再使用独立卡片叠层；`StyleProvider` 保留背景换肤，`prompt_hash` 因提示词变化失效旧镜头；v1.25（2026-12-17）：删除质检模块（规则 + DeepSeek 多模态视频质检）、`EpisodeStatus.QC`、`review` 表与 `episode.qc_meta`、`qc.episode` 任务、QC API 与前端质检 Tab；同时删除资产 AI 图片检查（`POST /assets/{id}/check`、`ASSET_AGENT_AUTO_CHECK`）；渲染完成直接 `RENDERING → READY`，成片与素材由用户自行检查；v1.24：取消后的视频期可通过 `POST /actions/resume` 恢复取消前阶段并续跑（`episode.cancelled_from` 记录原状态，旧数据按产物推断）；v1.23：新增渲染时 DeepSeek 联网图片搜索、渲染缓存 key 纳入注入后的网络图片，新增资产类型 `web_image`；v1.22：AI 生成脚本后估算时长（取消用户预设时长）；镜头允许 1–4 句合并、3–20 秒；新增 `shot_line`、`continuity_group`/`scene` 与同组串行视觉连续性；v1.21：移除 PostgreSQL、RabbitMQ、MinIO 和 VM 部署，改为 SQLite + 单 Redis（Celery broker）+ 本地文件系统，前端由 FastAPI 托管；v1.20：Remotion 成为唯一生产渲染器（`REMOTION_ONLY=true`），Playwright 仅保留测试/历史；新期配音/对齐后自动 codegen 再渲染，codegen 失败不再回退；v1.19：新期在配音/对齐完成后自动触发 Remotion codegen 再渲染（`REMOTION_AUTO_CODEGEN`），失败回退 Playwright；脚本单句上限 25→50 字；v1.18：Remotion 卡片、背景、字幕统一改为 Claude 暖纸风格（`PaperCard` 六种纸卡 × 四种纸色，暖纸舞台，纸墨字幕），删除终端卡/旧卡片组件；v1.17：Remotion 卡片改为 `TerminalCard` 二次元终端/代码块（terminal/editor/hud/console/snippet/chat × navy/purple/mint/rose），Python 按镜头排期约 1/3 纯演示、其余指定样式与切换配方（slide/zoom/flip/drop/reveal/push）；v1.16：Remotion 改为长段 `Board` 板书卡 + `<Sequence>` 演示分段，卡片切换使用大幅位移/缩放/旋转；禁用 `Card`/`Label`/`Caption` 作为画面文字；v1.15：新增 M6 Remotion 逐镜头代码生成 Agent，Remotion 取代 Playwright 成为默认镜头渲染器（Playwright 保留回退），新增 Docker 沙箱、镜头级 code hash 与 `remotion_shot` 表；v1.14：编辑器新增独立贴图层、图片上传与 Seedream 生成（DeepSeek 写提示词）；v1.13：新增分镜时间线编辑器、成片视频流与视觉编辑重渲染接口，`PATCH /shots` 支持卡片文案与逐镜头背景；v1.12：默认改为句级对齐（`ALIGN_LEVEL=sentence`），字幕整句显示，字级 wav2vec2 对齐改为可选；v1.11：移除按主题生成脚本（`script_graph` / topic 模块 / confirm-topic / retry-script / regenerate-script），脚本唯一来源改为文章导入 + 可选润色；新增取消/删除期接口；v1.10：新增文稿生活化润色 Agent 与 Web 控制台；v1.9：新增半身反应镜头与角色滑入、输出时间戳目录与 MinIO 上传；v1.8：新增 Asset Agent（文本→无文字演示素材，reuse_key 复用，暂不引入 RAG）；v1.7：新增 M5.1 局部修改、镜头缓存、续跑与发布包；v1.6：新增 M4.3 规则 + DeepSeek 多模态质检与 review 报告；v1.5：新增 M4.2 字级强制对齐与字幕时间锚点；v1.4：TTS 改为本地 IndexTTS2 zero-shot（ADR-007）；v1.3：按实测调整模型路由（flash 主模型），新增 Seedream 素材生成与 HTML 卡片边界；v1.2：补充 LLM 账号约束；v1.1：补充 LangGraph；v1.0：初版 |
 
 > 本文档回答“用什么做、怎么拆、怎么部署、接口长什么样”。需求编号（F-xx / N-xx / A-xx）沿用需求分析文档，不重复展开。
 
@@ -353,8 +353,8 @@ TTS（逐句合成，IndexTTS2 常驻服务）
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `series` | id, name, voice_profile JSON, section_labels JSON, character_pack_id, watermark, template_version, non_commercial | 系列配置根；配置变更要版本化 |
-| `episode` | id, series_id, topic_id, title, style_ids JSON, group_styles JSON, target_duration_s, status, health, current_node, output_path, version, render_spec JSON, script_meta JSON, storyboard_meta JSON, audio_path, audio_meta JSON, qc_meta JSON, output_meta JSON, created_at | `version` 做乐观锁；`health` 表示 OK/WARNING/BLOCKED；`style_ids` 为视频风格列表（可多选；空列表回退默认 Claude 暖纸），`group_styles` 为分镜组固定风格映射（group key → style_id）；`render_spec` 是 M1.2 手工渲染 spec 的临时桥，M3 后由 shot 表生成；`script_meta`/`storyboard_meta` 存生成与校验快照；`audio_meta` 存句级/字级对齐；`qc_meta` 存 QC 汇总；`output_meta` 存最终输出与 MinIO 位置 |
+| `series` | id, name, voice_profile JSON, section_labels JSON, character_pack_id, watermark, template_version, non_commercial | 系列配置根；配置变更要版本化；每个系列至少关联 1 个视频（最后一个视频移出/删除时自动清理空系列） |
+| `episode` | id, series_id, topic_id, title, style_ids JSON, group_styles JSON, target_duration_s, status, health, current_node, output_path, version, render_spec JSON, script_meta JSON, storyboard_meta JSON, audio_path, audio_meta JSON, qc_meta JSON, output_meta JSON, created_at | `version` 做乐观锁；`health` 表示 OK/WARNING/BLOCKED；`style_ids` 为视频风格列表（可多选；空列表回退默认 Claude 暖纸），`group_styles` 为分镜组固定风格映射（group key → style_id）；`render_spec` 是 M1.2 手工渲染 spec 的临时桥，M3 后由 shot 表生成；`script_meta`/`storyboard_meta` 存生成与校验快照；`audio_meta` 存句级/字级对齐；`qc_meta` 存 QC 汇总；`output_meta` 存最终输出与 MinIO 位置；`series_id` 可空（视频可独立存在），外键 `ON DELETE SET NULL`，无系列时使用默认章节标签/角色包/空水印 |
 | `topic_candidate` | id, series_id, source, title, hook, audience, fit_score, est_sections, raw JSON, status | 抓取原文放 `raw`，只作数据，不作指令 |
 | `script_line` | id, episode_id, seq, speaker, section, text, char_count, version | `seq` 唯一且连续；`char_count` 由服务端计算 |
 | `line_audio` | id, episode_id, script_line_id, line_version, speaker, text_hash, voice_key, provider, model, ref_audio, path, duration_ms, sample_rate, checksum | `(script_line_id, text_hash, voice_key)` 唯一；文本或音色变化时重合成，否则复用 |
@@ -721,8 +721,18 @@ M6 起，镜头画面只由 Remotion 渲染（`REMOTION_ONLY=true`）；Playwrig
 - `app/agents/remotion/` 每镜头调用一次 DeepSeek `deepseek-flash`，使用 `prompts/remotion/` + `skills/remotion_shot/SKILL.md`；LLM 只输出 `src/shots/shot_<seq>.tsx`，不写 Root/配置/依赖。
 - Python 生成 `Root.tsx`，为每个镜头注册 Composition：ID `Shot-0001`（不允许下划线），组件名 `Shot_0001`，时长/尺寸/fps 由 `EpisodeSpec` 注入。
 - 素材由 Python 复制为 `public/assets/<checksum>.<ext>`；生成代码只能引用输入 `assets[].static_file`。
-- `input_hash = shot 数据（含该镜头所属分组的 style 元数据与注入后的 web_images/素材） + 素材 checksum + prompt/skill/style 指南 hash + model + Remotion 版本 + 镜像 digest`；hash 未变的镜头复用已有代码。
+- `input_hash = shot 数据（含该镜头所属分组的 style 元数据、注入后的 web_images/素材、规划切片与相邻镜头方案） + 素材 checksum + prompt/skill/style 指南/模式配方 hash + model + Remotion 版本 + 镜像 digest`；hash 未变的镜头复用已有代码。
 - 代码先 `tsc --noEmit` + `remotion compositions` 校验；失败带编译器错误重试一次。全部镜头 READY 才写 `remotion_meta.enabled=true`，部分成功保持 `partial`。
+
+**模板基础件与全片视觉规划（P1/P2，2026-12-20）：**
+
+- P1 模板基础件：`infra/remotion/template/src/components/StyleTheme.tsx` 的 16 种风格新增语义 `tokens`（`bg/surface/ink/inkSoft/line/accent/accent2/accent3/success/warning/danger/radius/borderWidth/shadow/fontDisplay/fontBody/fontMono`），与各自风格指南配色一致；新增 `motion.ts`（`enterStyle/ip/sp/EASE_OUT/EASE_INOUT`）、`Glyph.tsx`（统一线性图标）、`shapes.tsx`（`Arrow/Connector/Rule`）。它们只是辅助基础件，不替代风格原生材质，也不重新引入统一卡片组件；改动模板后必须重建 `roxy-remotion:4.0.539` 镜像。
+- 8 种构图模式配方在 `prompts/remotion/patterns/*.md`，目录在 `app/agents/remotion/patterns.py`：`metaphor-scene`、`comparison`、`pipeline`、`layered-stack`、`big-number`、`timeline-journey`、`anatomy-callout`、`split-panel`；每份包含适用场景、构图骨架、元素/母题、动效节奏、关键片段和错误示范。
+- `app/agents/remotion/planner.py` 在逐镜生成前用当前文本模型做一次全片视觉规划（提示词 `prompts/remotion/plan_system.md` + `plan_episode.md`，默认 `max_tokens=12000`，失败或校验失败带错误重试一次），输出 `VisualPlan{version, throughline, motifs, sections, shots}`；`shot` 含 `seq/role/pattern/visual_concept/must_show/motif_ids/text_policy`。校验覆盖全部 `seq`、`pattern` 合法、母题引用合法、`color_role`/`text_policy` 合法，并规范化连续 3 镜不重复同一 `pattern`。
+- 规划结果写入 `episode.visual_plan`（JSON）和 `episode.visual_plan_hash`（迁移 `j5e6f7a8b9c0`，down_revision `i4d5e6f7a8b9`）；规划输入 hash 覆盖剧集上下文、分镜文本/结构（`seq/shot_id/section/narration/card/character/continuity_group/scene/line_count`）、规划提示词与模式文档 hash、模型，**不包含风格**。脚本/分镜/规划提示变化会重算；只切换风格时复用已有 plan。
+- 规划失败重试后仍失败时，使用确定性 `fallback_visual_plan`（按台词关键词选择模式并保证覆盖全部镜头）后继续生成，不阻塞渲染；`REMOTION_VISUAL_PLAN_ENABLED=true` 可整体开关，`REMOTION_PLAN_MAX_TOKENS=12000` 控制规划输出上限。
+- 逐镜 payload 注入共享 `visual_plan`（`throughline` + `motifs`）、本镜 `shot_plan`、`section_plan` 和 `neighbors`；提示词按「静态规则 + Skill（system）→ 剧集上下文 + 全片规划 → 风格指南 → 镜头数据 + 本镜方案 + 模式配方 + 相邻镜头方案」排序，保持 DeepSeek 前缀缓存友好。`shot_plan.motif_ids` 对应节点必须带 `data-motif="<id>"`，缺失由静态检查打回重试；`pattern` 决定构图结构，风格指南决定材质/配色/字体。
+- `GET /api/v1/episodes/{id}/remotion` 返回 `visual_plan`；`RemotionEpisodeMeta` 记录 `visual_plan_hash`；`prompt_hash()` 递归覆盖 `prompts/remotion/**/*.md`（含 `styles/`、`patterns/`、规划提示词）与 `SKILL.md`。首版不新增规划管理 UI，规划结果可通过 API 读取。
 
 **渲染时联网图片搜索（DeepSeek Web Search）：**
 
@@ -757,7 +767,7 @@ M6 起，镜头画面只由 Remotion 渲染（`REMOTION_ONLY=true`）；Playwrig
 
 **质量约束（写进 Skill）：**
 
-- 单镜头代码 ≤7000 字符/180 行，避免 `max_tokens` 截断。
+- 单镜头代码 ≤7000 字符/180 行，避免 `max_tokens` 截断；优先复用模板基础件 `motion.ts`/`Glyph.tsx`/`shapes.tsx` 和 `.map()` 控制规模。
 - 浅色背景必须深色字；白字只能放在 alpha ≥0.75 的深色实底上。
 - Remotion 不做关键词标签；不使用统一卡片组件或 `card_style` 排期，文字由生成代码按当前视频风格指南原生融入画面（每份风格指南定义自己的字体/材质/排版方式），按需出现，纯演示镜头可不放文字。
 - 背景由 `Stage` 按当前风格（`StyleProvider`）统一渲染：默认 Claude 暖纸含纸纹 + 底部浅阴影 + 手绘星，其余 15 种风格渲染各自背景装饰；字幕由 `SubtitleTrack` 渲染深色半透明底、白字、圆角字幕条。
@@ -1255,11 +1265,13 @@ reuse_key → 查 asset 表
 | POST | `/auth/refresh` | 刷新会话 | 登录用户 |
 | POST | `/auth/logout` | 退出 | 登录用户 |
 | GET | `/auth/me` | 当前用户 | 登录用户 |
-| GET | `/series` | 系列列表 | 登录用户 |
-| POST | `/series` | 创建系列 | admin |
+| GET | `/series` | 系列列表（含 `episode_count`） | 登录用户 |
+| POST | `/series` | 创建系列（必须传至少 1 个 `episode_ids`） | admin |
 | GET | `/series/{id}` | 系列详情 | 登录用户 |
 | PATCH | `/series/{id}` | 修改系列配置 | admin |
-| POST | `/episodes` | 创建空期（DRAFT） | operator/admin |
+| DELETE | `/series/{id}` | 删除系列（解除视频归属，视频保留） | admin |
+| POST | `/episodes` | 创建空期（DRAFT，`series_id` 可选） | operator/admin |
+| PATCH | `/episodes/{id}` | 设置/清空视频所属系列（`series_id` 可为 null） | operator/admin |
 | GET | `/episodes` | 期列表（按状态/系列筛选） | 登录用户 |
 | GET | `/episodes/{id}` | 期详情、当前节点、进度 | 登录用户 |
 | GET | `/episodes/{id}/events` | SSE 进度事件 | 登录用户 |

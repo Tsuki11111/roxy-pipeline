@@ -364,7 +364,7 @@
 
 ```
 series       id, name, voice_profile, section_labels[8], character_pack_id, watermark, template_version
-episode      id, series_id, title, topic, target_duration_s, status, output_path, created_at
+episode      id, series_id (可空), title, topic, target_duration_s, status, output_path, created_at
 script_line  id, episode_id, seq, speaker, section, text, char_count
 shot         id, episode_id, script_line_id, seq, duration_ms, card_type, card_payload,
              character_image, character_position, bg, transition, cache_key
@@ -372,6 +372,8 @@ asset        id, type(character|card_shot|audio|background), path, tags, checksu
 render_job   id, episode_id, node, status, attempt, error, started_at, finished_at
 review       id, episode_id, check_item, level(通过|自动修复|人工介入), detail, evidence_path
 ```
+
+> 2026-12-20：视频与系列分离——每个视频可以不属于任何系列；每个系列至少包含 1 个视频（删除系列保留视频；移出/删除最后一个视频后自动清理空系列）。无系列视频使用默认章节标签、角色包与空水印。
 
 ### 6.2 关键约束
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+from app.agents.script.utils import section_labels_for
 from app.core.speech import estimate_text_ms
 from app.models.core import Episode, ScriptLine, Series, Shot, ShotLine
 from app.render.models import (
@@ -53,7 +54,7 @@ def shot_cache_key(
 
 def build_episode_spec(
     episode: Episode,
-    series: Series,
+    series: Series | None,
     lines: list[ScriptLine],
     shots: list[Shot],
     *,
@@ -67,8 +68,7 @@ def build_episode_spec(
 ) -> EpisodeSpec:
     background = background or BACKGROUNDS["paper"]
     floor = floor or DEFAULT_FLOOR
-    if not series.section_labels:
-        raise ValueError("series has no section labels")
+    section_labels = section_labels_for(series)
     line_by_id = {line.id: line for line in lines}
     shot_lines_by_shot = shot_lines_by_shot or {}
     covered: list[str] = []
@@ -224,12 +224,12 @@ def build_episode_spec(
         fps=25,
         width=1920,
         height=1080,
-        section_labels=list(series.section_labels),
+        section_labels=section_labels,
         alignment_level="char" if char_timings_by_line else "sentence",
         renderer=renderer,
         remotion=remotion,
         background=background,
         floor=floor,
-        watermark=series.watermark or "",
+        watermark=(series.watermark or "") if series is not None else "",
         shots=spec_shots,
     )

@@ -30,7 +30,7 @@ import {
   ReloadOutlined,
   RocketOutlined,
 } from "@ant-design/icons";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import type {
   Episode,
@@ -52,10 +52,16 @@ import {
 import EpisodeEditorTab from "./EpisodeEditorTab";
 import StyleTab from "./StyleTab";
 
-const CARD_TYPES = ["chat_bubble", "terminal", "browser", "icon", "pure_text"];
 const POSITIONS = ["left", "right", "center", "none"];
-const TRANSITIONS = ["cut", "fade", "slide_in"];
-const MOVES = ["none", "slide_in_left", "slide_in_right", "shift_left", "shift_right"];
+const DETAIL_TAB_KEYS = [
+  "overview",
+  "script",
+  "style",
+  "storyboard",
+  "audio",
+  "editor",
+  "package",
+];
 const ACTIVE_STATUSES = [
   "SCRIPTING",
   "STORYBOARDING",
@@ -72,7 +78,7 @@ const STAGE_PERCENT: Record<string, number> = {
 };
 const NODE_LABELS: Record<string, string> = {
   "script.generate": "脚本 Agent：正在拆分章节、写逐句台词",
-  "storyboard.generate": "分镜 Agent：正在选择镜头和卡片",
+  "storyboard.generate": "分镜 Agent：正在规划场景与镜头",
   "voice.episode": "IndexTTS2：正在逐句合成配音",
   "align.episode": "字级对齐：正在计算每句时间",
   "render.episode": "渲染：正在逐镜头生成画面",
@@ -81,12 +87,34 @@ const NODE_LABELS: Record<string, string> = {
 export default function EpisodeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { message, modal } = App.useApp();
   const [episode, setEpisode] = useState<Episode | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [activeTab, setActiveTab] = useState("overview");
+  const tabParam = searchParams.get("tab") ?? "";
+  const [activeTab, setActiveTabState] = useState(
+    DETAIL_TAB_KEYS.includes(tabParam) ? tabParam : "overview",
+  );
+  const setActiveTab = (key: string) => {
+    setActiveTabState(key);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (key === "overview") next.delete("tab");
+        else next.set("tab", key);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  useEffect(() => {
+    setActiveTabState(
+      DETAIL_TAB_KEYS.includes(tabParam) ? tabParam : "overview",
+    );
+  }, [tabParam, id]);
   const [activeSince, setActiveSince] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
   const [styles, setStyles] = useState<VideoStyle[]>([]);
@@ -970,11 +998,7 @@ function StoryboardTab({
     setEditing(shot);
     form.setFieldsValue({
       duration_ms: shot.duration_ms,
-      card_type: shot.card_type,
       character_position: shot.character_position,
-      transition: shot.transition,
-      move: shot.card_payload?.move ?? "none",
-      bg: shot.bg,
     });
   };
 
@@ -1047,7 +1071,6 @@ function StoryboardTab({
               ellipsis: true,
               render: (value) => value || "—",
             },
-            { title: "卡片", dataIndex: "card_type", width: 140 },
             {
               title: "角色",
               dataIndex: "character_image",
@@ -1061,13 +1084,6 @@ function StoryboardTab({
               width: 90,
               render: (value) => `${(value / 1000).toFixed(1)}s`,
             },
-            {
-              title: "动作",
-              dataIndex: "card_payload",
-              width: 130,
-              render: (payload) => payload?.move ?? "none",
-            },
-            { title: "背景", dataIndex: "bg", width: 100 },
             {
               title: "操作",
               width: 90,
@@ -1091,20 +1107,8 @@ function StoryboardTab({
           <Form.Item name="duration_ms" label="时长（毫秒）">
             <InputNumber min={3000} max={30000} style={{ width: "100%" }} />
           </Form.Item>
-          <Form.Item name="card_type" label="卡片类型">
-            <Select options={CARD_TYPES.map((value) => ({ value }))} />
-          </Form.Item>
           <Form.Item name="character_position" label="角色位置">
             <Select options={POSITIONS.map((value) => ({ value }))} />
-          </Form.Item>
-          <Form.Item name="transition" label="转场">
-            <Select options={TRANSITIONS.map((value) => ({ value }))} />
-          </Form.Item>
-          <Form.Item name="move" label="角色位移">
-            <Select options={MOVES.map((value) => ({ value }))} />
-          </Form.Item>
-          <Form.Item name="bg" label="背景 key">
-            <Input />
           </Form.Item>
         </Form>
       </Modal>

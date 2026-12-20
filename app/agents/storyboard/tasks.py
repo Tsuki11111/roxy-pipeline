@@ -16,6 +16,7 @@ from app.models.core import (
     Shot,
     ShotLine,
 )
+from app.agents.script.utils import section_labels_for
 from app.providers.llm import build_llm
 from app.agents.storyboard.grammar import load_character_assets
 from app.agents.storyboard.graph import run_storyboard_graph
@@ -47,9 +48,9 @@ async def _generate_storyboard(episode_id: str, node_run_id: str) -> None:
         node = await session.get(NodeRun, node_run_id)
         if episode is None or node is None:
             raise RuntimeError(f"episode/node not found: {episode_id}/{node_run_id}")
-        series = await session.get(Series, episode.series_id)
-        if series is None or not series.section_labels:
-            raise RuntimeError("series has no section labels")
+        series = (
+            await session.get(Series, episode.series_id) if episode.series_id else None
+        )
         lines = list(
             await session.scalars(
                 select(ScriptLine)
@@ -59,9 +60,9 @@ async def _generate_storyboard(episode_id: str, node_run_id: str) -> None:
         )
         if not lines:
             raise RuntimeError("episode has no script lines")
-        section_labels = list(series.section_labels)
-        pack = series.character_pack_id or None
-        template_version = series.template_version or "v1"
+        section_labels = section_labels_for(series)
+        pack = (series.character_pack_id or None) if series is not None else None
+        template_version = (series.template_version if series is not None else None) or "v1"
 
         now = datetime.now(timezone.utc)
         node.status = NodeStatus.RUNNING

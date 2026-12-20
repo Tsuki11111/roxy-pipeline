@@ -108,8 +108,6 @@ async def get_storyboard(
     if episode is None:
         raise HTTPException(status_code=404, detail="episode not found")
     series = await load_series(session, episode)
-    if series is None:
-        raise HTTPException(status_code=404, detail="series not found")
     lines = await load_script_lines(session, episode_id)
     shots = await load_shots(session, episode_id)
     shot_lines = await load_shot_lines(session, episode_id)
@@ -135,8 +133,6 @@ async def validate_storyboard_action(
     if episode is None:
         raise HTTPException(status_code=404, detail="episode not found")
     series = await load_series(session, episode)
-    if series is None:
-        raise HTTPException(status_code=404, detail="series not found")
     lines = await load_script_lines(session, episode_id)
     shots = await load_shots(session, episode_id)
     shot_lines = await load_shot_lines(session, episode_id)
@@ -162,8 +158,6 @@ async def confirm_storyboard(
             detail=f"episode status {episode.status.value} is not STORYBOARDING",
         )
     series = await load_series(session, episode)
-    if series is None:
-        raise HTTPException(status_code=404, detail="series not found")
     lines = await load_script_lines(session, episode_id)
     shots = await load_shots(session, episode_id)
     shot_lines = await load_shot_lines(session, episode_id)

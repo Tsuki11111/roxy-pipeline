@@ -95,8 +95,8 @@ class Episode(Base):
     __tablename__ = "episode"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    series_id: Mapped[str] = mapped_column(
-        ForeignKey("series.id", ondelete="CASCADE"), index=True
+    series_id: Mapped[str | None] = mapped_column(
+        ForeignKey("series.id", ondelete="SET NULL"), index=True, nullable=True
     )
     title: Mapped[str] = mapped_column(String(300))
     topic: Mapped[str] = mapped_column(Text, default="")
@@ -130,13 +130,16 @@ class Episode(Base):
     output_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Remotion: generated per-shot code, workdir and renderer state.
     remotion_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # P2 全片视觉规划：plan 本体与输入哈希（脚本/分镜/规划提示变化才重算）。
+    visual_plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    visual_plan_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
 
-    series: Mapped[Series] = relationship(back_populates="episodes")
+    series: Mapped[Series | None] = relationship(back_populates="episodes")
     script_lines: Mapped[list["ScriptLine"]] = relationship(
         back_populates="episode", cascade="all, delete-orphan"
     )

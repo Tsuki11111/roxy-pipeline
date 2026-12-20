@@ -8,6 +8,43 @@
 
 ---
 
+## ADR-014：Remotion 模板基础件（P1）与全片视觉规划（P2）
+
+### 背景
+
+逐镜头自由生成 Remotion TSX 时，42 个镜头彼此独立：每个镜头重新发明图标、箭头、缓动和构图，容易风格/母题断裂、代码冗长、反复触发布局与动作校验重试；同时全片缺少统一的视觉主线，相邻镜头缺少衔接规划。手工版视频的优势在于统一的设计 tokens、可复用基础件、按镜头类型沉淀的构图模式，以及全片预先安排的视觉叙事。需要在不破坏「Remotion 唯一渲染器、固定依赖宇宙、Docker 沙箱、无统一卡片」边界的前提下，把这些优势沉淀进自动流程。
+
+### 决策
+
+- **P1 模板基础件**：模板 `StyleTheme.tsx` 为 16 种风格补语义 `tokens`；新增 `motion.ts`（`enterStyle/ip/sp/EASE_OUT/EASE_INOUT`）、`Glyph.tsx`（统一线性图标）、`shapes.tsx`（`Arrow/Connector/Rule`）。基础件是可选的辅助，不替代各风格原生材质，也不引入统一卡片组件；修改模板后重建 `roxy-remotion:4.0.539` 镜像。
+- **构图模式库**：在 `prompts/remotion/patterns/*.md` 沉淀 8 种构图配方（隐喻场景、对比、流程管线、分层堆栈、大数字、时间线、解剖标注、分栏），只规定结构与动效蓝本，不绑定配色/字体/材质。
+- **P2 全片视觉规划**：逐镜生成前用当前文本模型做一次规划（`planner.py` + `plan_system.md`/`plan_episode.md`），输出 `throughline / motifs / sections / shots`，存入 `episode.visual_plan` 与 `visual_plan_hash`（迁移 `j5e6f7a8b9c0`）；规划只决定「画什么、怎么组织、母题是什么」，风格指南仍决定「怎么画」。
+- **缓存与局部重生成**：规划输入 hash 覆盖剧集上下文、分镜文本/结构、规划提示词/模式文档、模型，不含风格；风格切换复用 plan，脚本/分镜/规划提示变化才重算。单镜 payload 注入共享规划、本镜方案、章节方案与相邻镜头摘要；单镜 `input_hash` 包含规划切片与模式 id；`prompt_hash()` 递归覆盖所有提示词/模式/风格文档与 Skill。
+- **降级与校验**：规划失败或校验失败带错误重试一次，仍失败则使用确定性 `fallback_visual_plan`，不阻塞渲染；`shot_plan.motif_ids` 对应节点必须带 `data-motif="<id>"`，缺失由静态检查打回重试。`REMOTION_VISUAL_PLAN_ENABLED`（默认 true）可关闭规划，`REMOTION_PLAN_MAX_TOKENS=12000` 控制规划输出。`GET /episodes/{id}/remotion` 返回 `visual_plan`。
+
+### 理由
+
+1. 基础件与 tokens 降低每镜重复代码量，让模型把输出预算花在内容图形与构图上，减少行数/字符数超限与编译错误。
+2. 构图模式库把「好镜头」的结构经验变成可复用提示词，同时保留自由 TSX 的表达力，不退回固定模板。
+3. 全片规划解决跨镜头母题、节奏与构图重复问题；规划调用只有每期一次，成本远低于逐镜试错。
+4. 规划 hash 不含风格，避免切换风格时重复规划；规划切片参与单镜 hash，只在相关镜头变化时重生成，保持缓存有效。
+5. 确定性 fallback 保证规划服务不可用或输出异常时不阻塞现有自动流程；不引入视觉质检模型或新 QC 状态，符合现有边界。
+
+### 代价与风险
+
+- 每期新增一次规划 LLM 调用（约 4–12k 输出 tokens 上限）；规划质量仍取决于模型，提示词/模式库需按实际成片迭代。
+- 所有镜头 payload 增加规划切片，输入 token 会上升；规划切片使全片改动可能影响多个镜头的缓存，但风格切换不触发重规划。
+- 模板/Skill/提示词改动会改变 `prompt_hash`，导致已有 READY 镜头下次 codegen 重新生成；模板改动还需重建镜像。
+- `data-motif` 与 `must_show` 检查只能验证「出现」而非视觉质量；最终效果仍需人工抽检。
+
+### 重新评估触发条件
+
+- 规划引入后成片质量提升不明显或规划 token 成本过高：缩小规划范围（仅 sections/motifs 或按分镜组规划）或默认关闭 `REMOTION_VISUAL_PLAN_ENABLED`。
+- 规划校验失败率长期偏高：扩充/简化模式库，增加结构化输出约束或按分镜组局部 replan。
+- 需要进一步保证布局/重叠/空白：再评估可选的沙箱确定性布局探针（Remotion renderStill + DOM 边界检查，开关控制），仍不引入视觉质检模型或新 QC 状态。
+
+---
+
 ## ADR-012：本地单机运行时，移除 PostgreSQL/RabbitMQ/MinIO 和 Playwright
 
 ### 背景

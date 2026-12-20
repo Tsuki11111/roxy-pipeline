@@ -1,13 +1,5 @@
 import type { EpisodeStatus } from "./types";
 
-export const CARD_LABELS: Record<string, string> = {
-  chat_bubble: "对话气泡",
-  terminal: "终端",
-  browser: "浏览器",
-  icon: "图标",
-  pure_text: "纯文字",
-};
-
 export const RENDER_PHASE_LABELS: Record<string, string> = {
   rendering: "逐镜头渲染",
   concatenating: "拼接与混音",

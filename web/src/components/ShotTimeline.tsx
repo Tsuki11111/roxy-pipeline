@@ -12,20 +12,11 @@ import {
   ZoomOutOutlined,
 } from "@ant-design/icons";
 import type { Shot } from "../types";
-import { CARD_LABELS } from "../ui";
 
 const BASE_PX_PER_SECOND = 12;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
-
-const CLIP_COLORS: Record<string, string> = {
-  chat_bubble: "#8b7bff",
-  terminal: "#3fbfa8",
-  browser: "#4c9be8",
-  icon: "#e0a24c",
-  pure_text: "#d47aa8",
-};
-const DEFAULT_CLIP_COLOR = "#7f8aa3";
+const CLIP_ACCENT = "#8b7bff";
 
 interface Props {
   shots: Shot[];
@@ -324,8 +315,8 @@ export default function ShotTimeline({
 
             <div className="timeline-track timeline-video-track">
               {shots.map((shot) => {
-                const label = CARD_LABELS[shot.card_type] ?? shot.card_type;
                 const narration = narrationByShotId[shot.id] ?? "";
+                const label = narration || `镜头 ${shot.seq}`;
                 const left = ((startsMs[shot.id] ?? 0) / 1000) * pxPerSecond;
                 const width = Math.max(
                   2,
@@ -334,8 +325,7 @@ export default function ShotTimeline({
                 const style = {
                   left,
                   width,
-                  "--clip-accent":
-                    CLIP_COLORS[shot.card_type] ?? DEFAULT_CLIP_COLOR,
+                  "--clip-accent": CLIP_ACCENT,
                 } as CSSProperties;
                 const densityClass =
                   width < 30 ? "compact tiny" : width < 76 ? "compact" : "";
@@ -345,7 +335,7 @@ export default function ShotTimeline({
                     key={shot.id}
                     className={`timeline-clip ${densityClass} ${shot.id === selectedId ? "selected" : ""}`}
                     style={style}
-                    title={`#${shot.seq} ${label} · ${formatShotDuration(shot.duration_ms)}${
+                    title={`#${shot.seq} · ${formatShotDuration(shot.duration_ms)}${
                       narration ? `\n${narration}` : ""
                     }`}
                     onPointerDown={(event) => event.stopPropagation()}

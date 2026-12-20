@@ -21,6 +21,7 @@ export interface Series {
   template_version: string;
   non_commercial: boolean;
   created_at: string;
+  episode_count: number;
 }
 
 export interface RenderProgress {
@@ -39,7 +40,7 @@ export interface RenderProgress {
 
 export interface Episode {
   id: string;
-  series_id: string;
+  series_id: string | null;
   title: string;
   topic: string;
   style_ids: string[];
@@ -322,6 +323,7 @@ export interface RemotionEpisode {
   style_ids: string[];
   group_styles: Record<string, string>;
   meta: Record<string, any> | null;
+  visual_plan?: Record<string, any> | null;
   shots: RemotionShot[];
 }
 

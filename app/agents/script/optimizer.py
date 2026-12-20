@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.script.prompts import load_prompt, load_system_prompt
-from app.agents.script.utils import section_labels_for
+from app.agents.script.utils import load_series, section_labels_for
 from app.agents.script.validation import (
     ScriptLineData,
     ValidationResult,
@@ -77,7 +77,7 @@ async def optimize_script(
     )
     if not lines:
         raise ScriptOptimizeError("episode has no script lines")
-    series = await session.get(Series, episode.series_id)
+    series = await load_series(session, episode)
 
     prompt = load_prompt(
         "optimize.md",

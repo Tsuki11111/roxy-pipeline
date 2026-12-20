@@ -135,6 +135,9 @@ class Settings(BaseSettings):
     remotion_progress_enabled: bool = True
     remotion_thinking_enabled: bool = True
     remotion_reasoning_effort: str = "low"
+    # 全片视觉规划：一次规划调用生成 episode.visual_plan，分镜组/镜头按规划切片生成。
+    remotion_visual_plan_enabled: bool = True
+    remotion_plan_max_tokens: int = 12000
     render_progress_enabled: bool = True
     renderer_version: str = "m6.5-black-subtitle"
     asset_storage: str = "local"

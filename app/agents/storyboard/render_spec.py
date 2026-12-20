@@ -19,9 +19,9 @@ async def build_episode_render_spec(
     *,
     char_timings_by_line: dict[str, list[dict]] | None = None,
 ) -> EpisodeSpec:
-    series = await session.get(Series, episode.series_id)
-    if series is None:
-        raise LookupError("series not found")
+    series = (
+        await session.get(Series, episode.series_id) if episode.series_id else None
+    )
     lines = await load_script_lines(session, episode.id)
     shots = await load_shots(session, episode.id)
     if not shots:

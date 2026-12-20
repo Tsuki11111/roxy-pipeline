@@ -46,9 +46,9 @@ async def update_shot(
     episode = await session.get(Episode, shot.episode_id)
     if episode is None:
         raise HTTPException(status_code=404, detail="episode not found")
-    series = await session.get(Series, episode.series_id)
-    if series is None:
-        raise HTTPException(status_code=404, detail="series not found")
+    series = (
+        await session.get(Series, episode.series_id) if episode.series_id else None
+    )
     line = await session.get(ScriptLine, shot.script_line_id)
     if line is None:
         raise HTTPException(status_code=404, detail="script line not found")

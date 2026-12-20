@@ -255,6 +255,7 @@ async def get_remotion(
         style_ids=episode.style_ids or [],
         group_styles=episode.group_styles or {},
         meta=meta,
+        visual_plan=episode.visual_plan,
         shots=[_remotion_shot_read(row, seq) for row, seq in rows],
     )
 

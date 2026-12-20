@@ -247,6 +247,11 @@ def test_remotion_prompt_reuses_cached_prefix():
         "error_feedback": "无",
         "component_name": "Shot_0001",
         "style_guide": style_guide,
+        "visual_plan_json": '{"throughline": "测试主线", "motifs": []}',
+        "shot_plan_json": '{"shot": {"seq": 1}}',
+        "pattern_name": "隐喻场景",
+        "pattern_recipe": "模式配方",
+        "neighbors_json": "无",
     }
     first = load_prompt("generate_shot.md", **values)
     values["shot_json"] = '{"shot_id": "shot-2"}'

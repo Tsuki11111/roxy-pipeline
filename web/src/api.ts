@@ -126,11 +126,19 @@ export const api = {
       body: JSON.stringify({ group_key: groupKey, style_id: styleId }),
     }),
   listSeries: () => request<Series[]>("/api/v1/series"),
-  createSeries: (payload: Record<string, unknown>) =>
+  createSeries: (payload: {
+    name: string;
+    section_labels: string[];
+    character_pack_id: string;
+    watermark: string;
+    episode_ids: string[];
+  }) =>
     request<Series>("/api/v1/series", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  deleteSeries: (id: string) =>
+    request<null>(`/api/v1/series/${id}`, { method: "DELETE" }),
   listEpisodes: (status?: string) =>
     request<Episode[]>(
       `/api/v1/episodes${status ? `?status=${encodeURIComponent(status)}` : ""}`,
@@ -138,9 +146,18 @@ export const api = {
   getEpisode: (id: string) => request<Episode>(`/api/v1/episodes/${id}`),
   getEpisodeCacheMetrics: (id: string) =>
     request<EpisodeCacheMetrics>(`/api/v1/episodes/${id}/cache-metrics`),
-  createEpisode: (payload: Record<string, unknown>) =>
+  createEpisode: (payload: {
+    series_id?: string | null;
+    title: string;
+    topic?: string;
+  }) =>
     request<Episode>("/api/v1/episodes", {
       method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateEpisode: (id: string, payload: { series_id: string | null }) =>
+    request<Episode>(`/api/v1/episodes/${id}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
   deleteEpisode: (id: string) =>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.script.utils import section_labels_for
 from app.models.core import Episode, ScriptLine, Series, Shot, ShotLine
 from app.render.models import EpisodeSpec
 from app.schemas.core import ShotRead
@@ -57,14 +58,14 @@ def shots_to_drafts(
 
 
 def validate_storyboard(
-    series: Series,
+    series: Series | None,
     lines: list[ScriptLine],
     shots: list[Shot],
     shot_lines: list[ShotLine] | None = None,
     *,
     legacy: bool = False,
 ) -> RhythmReport:
-    labels = list(series.section_labels or [])
+    labels = section_labels_for(series)
     return validate_rhythm(
         shots_to_drafts(lines, shots, shot_lines), labels, legacy=legacy
     )

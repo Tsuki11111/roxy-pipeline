@@ -8,6 +8,7 @@ import json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.script.utils import section_labels_for
 from app.models.core import (
     Episode,
     EpisodeStatus,
@@ -55,12 +56,10 @@ async def start_storyboard(
     if not lines:
         raise StoryboardRequestError("episode has no script lines")
 
-    series = await session.get(Series, episode.series_id)
-    labels = (
-        list(series.section_labels)
-        if series is not None and series.section_labels
-        else []
+    series = (
+        await session.get(Series, episode.series_id) if episode.series_id else None
     )
+    labels = section_labels_for(series)
     if regenerate:
         episode.version += 1
 

@@ -28,6 +28,8 @@ async def load_lines(
 async def load_series(
     session: AsyncSession, episode: Episode
 ) -> Series | None:
+    if not episode.series_id:
+        return None
     return await session.get(Series, episode.series_id)
 
 

@@ -7,6 +7,15 @@
 - 网络图片和所有素材都只能通过 `staticFile` 引用，禁止使用外链 URL 或 `web_images` 之外的网络地址；不要用原生 `<img>` 直接加载远程地址。
 - 网络图片不能遮挡角色、文字或压到 y 940–1080 字幕区；有角色时仍要遵守构图安全区。如果台词或修改说明要求不用图片，可以忽略 `web_images`。
 
+## 全片视觉规划与构图模式（强约束）
+
+- 输入里的 `visual_plan` 是全片共享的视觉主线和母题；`shot_plan` 是本镜头在全片规划中的角色、构图模式、具体画面概念、必须出现的元素和母题引用；`section_plan` 是当前章节的关键画面；`neighbors` 是相邻镜头的规划摘要（用于衔接，不要越界重画别人的内容）。如果这些字段为 `null`/`无`，按剧集上下文和镜头自由构图，但仍要遵守本提示的其他规则。
+- **按 `shot_plan.pattern` 选择下方同名「构图模式配方」的结构蓝本**：模式决定画面如何组织（场景、对比、流程、堆叠、大数字、时间线、标注、分栏），当前视频风格指南决定材质、配色、字体和动效气质；两者冲突时，构图按模式、视觉语言按风格指南。
+- **落实 `must_show`**：`shot_plan.must_show` 里列出的具体元素必须能在画面中看到，并围绕 `visual_concept` 展开动作；不要只画泛泛的标题或无关装饰。
+- **母题一致**：`visual_plan.motifs` / `shot_plan.motif_ids` 指定的母题必须在画面中按 `appearance` 与 `color_role` 复用；对应元素节点必须加 `data-motif="<母题 id>"`，生成服务会检查。同一母题在不同镜头保持固定造型特征。
+- **文字策略**：按 `shot_plan.text_policy`：`none` 表示画面以图形/角色为主，尽量不放画面文字；`short` 放短标题或 2–4 行关键句；`full` 才承载较长原文片段。无论哪种都不得扩写原文、新增事实或数字。
+- **设计 tokens 与基础件（可选，推荐用来减少重复代码）**：从 `'../components/StyleTheme'` 导入 `useEpisodeStyle`，读取 `tokens`（`bg/surface/ink/inkSoft/line/accent/accent2/accent3/success/warning/danger/radius/borderWidth/shadow/fontDisplay/fontBody/fontMono`）保持与当前风格一致；图标优先用 `'../components/Glyph'` 的 `<Glyph name="..." size={...} color={...} />`；箭头/连线用 `'../components/shapes'` 的 `<Arrow/>` / `<Connector/>` / `<Rule/>`；入场、呼吸、弹簧用 `'../components/motion'` 的 `enterStyle` / `ip` / `sp` / `EASE_OUT` / `EASE_INOUT`。这些只是辅助基础件，不能替代当前风格的原生材质、构图与动效设计，也不要重新引入统一卡片组件。
+
 ## 视觉连续性（同组镜头必读）
 
 - 输入 JSON 里的 `continuity` 包含 `group`、`scene`、`line_texts`、`index`、`total`；`previous` 包含同组上一镜的 `summary` 和 `code`（首镜没有）。
@@ -56,6 +65,10 @@
 大纲：
 $outline
 
+## 全片视觉规划（所有镜头共享）
+
+$visual_plan_json
+
 ## 当前视频风格指南（必须严格遵守）
 
 $style_guide
@@ -63,6 +76,18 @@ $style_guide
 ## 镜头
 
 $shot_json
+
+## 本镜头视觉方案（来自全片规划）
+
+$shot_plan_json
+
+## 构图模式配方：$pattern_name
+
+$pattern_recipe
+
+## 相邻镜头方案（仅用于衔接）
+
+$neighbors_json
 
 ## 可用资产
 
