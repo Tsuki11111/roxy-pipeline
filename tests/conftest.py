@@ -7,6 +7,7 @@ os.environ.setdefault("LLM_METRICS_ENABLED", "false")
 os.environ.setdefault("REMOTION_PROGRESS_ENABLED", "false")
 os.environ.setdefault("RENDER_PROGRESS_ENABLED", "false")
 os.environ.setdefault("REMOTION_VISUAL_PLAN_ENABLED", "false")
+os.environ.setdefault("REMOTION_LAYOUT_PROBE_ENABLED", "false")
 
 import pytest
 import pytest_asyncio

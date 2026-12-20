@@ -84,6 +84,23 @@ def _valid_plan_dict(
                 "must_show": ["请求箭头", "核心网关"],
                 "motif_ids": motif_ids,
                 "text_policy": "short",
+                "layout": {
+                    "primary": "x=900..1460, y=160..640：主体网关与请求装置",
+                    "secondary": "x=1480..1760, y=220..620：辅助节点",
+                    "annotation": "x=900..1760, y=680..900：短标题与注释",
+                    "text_hierarchy": [
+                        "主标题 title 84px",
+                        "关键句 body 34px",
+                        "标签 caption 24px",
+                    ],
+                },
+                "motion_beats": [
+                    {
+                        "line": 1,
+                        "action": f"镜头 {seq} 第 1 句：主体装置入场并点亮关键元素",
+                        "transition": "横向冲入 + 缩放冲击",
+                    }
+                ],
             }
             for index, seq in enumerate(seqs)
         ],
@@ -384,6 +401,7 @@ class PlanAwareLLM:
         code = f"""import {{spring, useCurrentFrame, useVideoConfig}} from 'remotion';
 import {{Stage}} from '../components/Stage';
 import {{Character}} from '../components/Character';
+import {{SafeContent, Headline}} from '../components/typography';
 import {{useEpisodeStyle}} from '../components/StyleTheme';
 
 export const {name} = () => {{
@@ -396,10 +414,12 @@ export const {name} = () => {{
       <Character src="assets/character.png" side="left"
         offsetX={{(1 - enter) * -420}} opacity={{Math.min(1, enter * 1.5)}}
         scale={{0.94 + enter * 0.06}} rotate={{(1 - enter) * -2}} />
-      <div data-motif="core" style={{{{position: 'absolute', left: 900, top: 180, width: 800,
-        color: t.ink, fontFamily: t.fontBody, fontSize: 56, opacity: enter}}}}>
-        镜头 {name}
-      </div>
+      <SafeContent characterSide="left">
+        <div data-motif="core" style={{{{position: 'absolute', left: 0, top: 60, width: 800,
+          color: t.ink, opacity: enter}}}}>
+          <Headline size="subtitle">镜头 {name}</Headline>
+        </div>
+      </SafeContent>
     </Stage>
   );
 }};
@@ -520,3 +540,115 @@ async def test_get_remotion_returns_visual_plan(client, episode, session):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["visual_plan"]["throughline"] == "请求穿过网关的旅程"
+
+
+def test_validate_plan_requires_layout_and_motion_beats():
+    data = _valid_plan_dict([1])
+    data["shots"][0]["layout"]["primary"] = ""
+    with pytest.raises(VisualPlanError, match="layout.primary"):
+        validate_visual_plan(data, [1])
+
+    data = _valid_plan_dict([1])
+    data["shots"][0]["layout"]["text_hierarchy"] = []
+    with pytest.raises(VisualPlanError, match="text_hierarchy"):
+        validate_visual_plan(data, [1])
+
+    data = _valid_plan_dict([1])
+    data["shots"][0]["motion_beats"] = [
+        {"line": 1, "action": "   ", "transition": ""}
+    ]
+    with pytest.raises(VisualPlanError, match="motion_beats"):
+        validate_visual_plan(data, [1])
+
+
+def test_validate_plan_normalizes_motion_beats_by_line_count():
+    data = _valid_plan_dict([1])
+    data["shots"][0]["motion_beats"] = [
+        {"line": 3, "action": "第三句：结论定格", "transition": "翻转"},
+        {"line": 1, "action": "第一句：主体入场", "transition": ""},
+        {"line": 1, "action": "重复的第一句", "transition": "冲入"},
+        {"line": 2, "action": "第二句：展开细节", "transition": "上推"},
+    ]
+    plan = validate_visual_plan(data, [1], line_counts={1: 3})
+    beats = plan.shots[0].motion_beats
+    assert [beat.line for beat in beats] == [1, 2, 3]
+    assert beats[0].action == "第一句：主体入场"
+    assert beats[0].transition == "自然入场"
+    assert beats[2].transition == "翻转"
+
+    data = _valid_plan_dict([1])
+    data["shots"][0]["motion_beats"] = [
+        {"line": 1, "action": "只写了一句", "transition": ""}
+    ]
+    with pytest.raises(VisualPlanError, match="缺少第 2、3 句"):
+        validate_visual_plan(data, [1], line_counts={1: 3})
+
+
+def test_fallback_plan_includes_layout_and_motion_beats():
+    shot_infos = [
+        {
+            "seq": 1,
+            "section": "问题",
+            "narration": "请求先进入网关，然后依次分发到各个服务",
+            "has_character": True,
+            "character_position": "left",
+            "lines": [
+                {"line_id": "l1", "seq": 1, "text": "请求先进入网关"},
+                {"line_id": "l2", "seq": 2, "text": "然后依次分发到各个服务"},
+                {"line_id": "l3", "seq": 3, "text": "最后由网关汇总结果"},
+            ],
+        }
+    ]
+    plan = fallback_visual_plan(CONTEXT, shot_infos)
+    shot = plan.shots[0]
+    assert shot.layout.primary
+    assert "x=900..1760" in shot.layout.primary
+    assert shot.layout.secondary
+    assert shot.layout.annotation
+    assert len(shot.layout.text_hierarchy) >= 2
+    assert [beat.line for beat in shot.motion_beats] == [1, 2, 3]
+    assert all(beat.action and beat.transition for beat in shot.motion_beats)
+    assert len({beat.transition for beat in shot.motion_beats}) == 3
+    assert "请求先进入网关" in shot.motion_beats[0].action
+
+
+def test_generate_visual_plan_checks_all_lines_from_shot_infos():
+    class LineAwareLLM:
+        def __init__(self) -> None:
+            self.users: list[str] = []
+
+        async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
+            self.users.append(user)
+            data = _valid_plan_dict([1])
+            if len(self.users) == 1:
+                data["shots"][0]["motion_beats"] = [
+                    {"line": 1, "action": "第一句入场", "transition": "冲入"}
+                ]
+            else:
+                data["shots"][0]["motion_beats"] = [
+                    {"line": 1, "action": "第一句入场", "transition": "冲入"},
+                    {"line": 2, "action": "第二句展开", "transition": "翻转"},
+                ]
+            return data
+
+    llm = LineAwareLLM()
+    plan = asyncio.run(
+        generate_visual_plan(
+            llm,
+            context=CONTEXT,
+            shot_infos=[
+                {
+                    "seq": 1,
+                    "section": "问题",
+                    "narration": "第一句。第二句。",
+                    "lines": [
+                        {"line_id": "l1", "seq": 1, "text": "第一句。"},
+                        {"line_id": "l2", "seq": 2, "text": "第二句。"},
+                    ],
+                }
+            ],
+        )
+    )
+    assert len(llm.users) == 2
+    assert "缺少第 2 句" in llm.users[1]
+    assert len(plan.shots[0].motion_beats) == 2

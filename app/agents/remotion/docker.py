@@ -175,6 +175,21 @@ def validate_workdir(workdir: Path) -> str:
     )
 
 
+def probe_workdir(workdir: Path, *, frames: str | None = None) -> str:
+    if not image_available():
+        raise RemotionDockerError(
+            "Remotion image not available; build infra/remotion first"
+        )
+    settings = get_settings()
+    frame_arg = (frames or settings.remotion_probe_frames or "0.92").strip()
+    return _run(
+        workdir,
+        "probe.mjs",
+        ["--frames", frame_arg],
+        timeout=settings.remotion_probe_timeout_s,
+    )
+
+
 def render_shot(
     workdir: Path,
     composition_id: str,

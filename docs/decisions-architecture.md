@@ -465,7 +465,7 @@ Playwright 逐帧渲染稳定、可复现，但镜头画面由固定 HTML 模板
 ### 代价与风险
 
 - 多一个 Node/Chromium 运行时和 Docker 镜像（约 1–2GB），VM 需预留磁盘。
-- 每镜头一次 LLM 调用，长代码可能被 `max_tokens` 截断；当前上限 16384，并通过 Skill 限制代码 ≤7000 字符。
+- 每镜头一次 LLM 调用，长代码可能被 `max_tokens` 截断；当前默认上限 24576（`REMOTION_SHOT_MAX_TOKENS`），并通过 Skill 限制代码 ≤7000 字符。
 - 生成代码质量不稳定：可能出现浅底浅字、缺角色、布局空；需要 Skill 约束 + QC + 人工抽查。
 - Remotion 许可：个人/非商业免费；商用需获得 Remotion 授权，本项目保持个人非商业。
 - LLM 生成的代码有安全风险，必须始终在沙箱内执行，不能直接在宿主机 `npm run`。
@@ -513,3 +513,42 @@ Playwright 逐帧渲染稳定、可复现，但镜头画面由固定 HTML 模板
 - 需要更严格的素材授权策略（白名单站点/仅 CC0/需人工预审批）：增加站点白名单或在资产库审批后才允许渲染。
 - 联网搜索 token 成本显著上升，或需要双语/多图检索：调整每镜头最大图片数、在分镜阶段预搜索并按 reuse_key 复用。
 - DeepSeek 独立 Search 接口支持图片搜索后：评估改为结构化 Search API，减少模型 token 开销。
+
+---
+
+## ADR-015：Remotion 画面质量四步优化（共享排版组件、逐句时间轴、布局蓝图与确定性布局探针）
+
+### 背景
+
+P1/P2 落地后，自动生成的视频与手工版相比仍有明显差距：生成代码直接写裸 hex 颜色和随意字号、自己堆绝对定位 div，画面字体/层级粗糙；所有元素用固定帧数猜动画节奏，与逐句 TTS 时间不对齐；规划只描述「画什么」，没有每镜的布局分区与逐句动画节拍；生成质量仍依赖模型自觉，缺少可自动执行的版式/重叠/安全区检查。用户要求把这四点沉淀进自动流程，同时遵守既有边界：不恢复 AI 视觉质检、不新增 `review` 表或 QC 状态、不重新引入统一卡片组件、生成代码只在 Docker 沙箱执行。
+
+### 决策
+
+采用四步组合，全部在现有 Remotion codegen → validate → render 链路内实现：
+
+1. **设计系统与排版组件**：模板新增 `typography.tsx`（10 级 `TYPE_SCALE` + `Headline/BodyText/Kicker/Tag/IconBadge/ScenePanel/SafeContent`），全部消费风格 `tokens`；静态检查 `_check_design_system` 强制 `<Stage>`、`useEpisodeStyle().tokens`、typography 组件，禁止裸 hex（仅允许 `#fff/#000` 特殊对比）、字面量 `fontFamily`、非白名单 `fontSize`；16 份风格指南声明「hex 只是参考、代码用 tokens」。
+2. **逐句时间轴**：`_shot_line_timings` 将 ShotLine 时长/余量换算为镜头内相对帧 `line_timings` 注入 payload；≥2 句镜头必须使用 `<Sequence>`，提示词/Skill 以 `line_timings[i].start_frame` 编排各句阶段的入场与切换。
+3. **布局蓝图与黄金示例**：`ShotPlan` 增加 `layout{primary, secondary, annotation, text_hierarchy}` 与逐句 `motion_beats{line, action, transition}`；校验要求覆盖每句并规范化排序，fallback 按模式与角色位置确定性补齐；8 份构图模式配方改为手工版级别黄金示例（SafeContent 局部坐标 + 层级排版 + 真实图形 + 逐句 Sequence）。
+4. **确定性布局探针（P3）**：`scripts/probe.mjs` 在沙箱内 `bundle → getCompositions → renderStill` 渲染关键帧（默认 92% 帧），用 DOM Range/元素包围盒检查文字重叠、文字/图形压角色、越界、底部字幕区、字号过小、字体回退、元素过少与占位过小；输出 `[probe] shot_XXXX` 行。服务端按镜头解析错误，带修复指导最多重试到 3 轮「validate → probe」；仅受影响镜头失败，其余可保持 READY（partial），全部失败才抛错。开关 `REMOTION_LAYOUT_PROBE_ENABLED`、`REMOTION_PROBE_FRAMES`、`REMOTION_PROBE_TIMEOUT_S`；单镜头输出上限 `REMOTION_SHOT_MAX_TOKENS=24576`（黄金示例 + 思考模式下 16384 仍会截断复杂镜头）。
+
+### 理由
+
+1. 把「字/色/布局」从模型自由发挥变成 tokens + 共享组件 + 静态检查，既提高排版一致性，又不牺牲各风格原生材质（组件只承载语义，背景与材质仍由风格/Stage 决定）。
+2. 逐句 `line_timings` 让动画节拍对齐真实配音时间，避免固定帧猜测导致画面与台词错位；`<Sequence>` 是 Remotion 原生且确定性的分段方式。
+3. 布局蓝图在生成前一次性规划主区/次区/注释区与逐句节拍，配合黄金示例降低模型对抽象规则的误解，减少返工。
+4. 探针只做确定性的 DOM 几何检查，可复现、无模型成本、不引入 AI 视觉质检；按镜头定位问题让重试只重生成坏镜头，失败隔离且不阻塞其他镜头。
+
+### 代价与风险
+
+- 探针在 92% 帧（可配置多帧）检查，只能覆盖静态关键帧的几何问题，不能判断语义、审美或运动过程中的瞬时重叠；阈值过严可能误报，过松可能漏检。
+- 探针会为每个镜头多跑一次 Chromium 渲染（半分辨率关键帧），增加 codegen 末尾耗时；全部镜头仍串行在单个沙箱容器内完成。
+- 设计系统静态检查按正则扫描代码：注释已剥离，但动态拼接的颜色/字号或非典型写法可能绕过或误报；字号/hex 白名单需要随模板演进维护。
+- 生成代码在 `<Sequence>` 内使用 `useCurrentFrame()` 得到的是 Sequence 内相对帧（Remotion 当前 API 行为随版本变化时需复核），提示词已约定用 `line_timings[i].start_frame` 作为 Sequence 起点。
+- 模板/提示词/风格指南/模式文档改动都会改变 `prompt_hash` 与 `style_hash`，旧 READY 镜头下次 codegen 会重新生成；镜像需重建。
+
+### 重新评估触发条件
+
+- 探针误报率/漏检率明显：调整 `REMOTION_PROBE_FRAMES`（增加多帧）或阈值，或扩展检查项（不引入 AI 视觉质检）。
+- 单镜头生成耗时成为瓶颈：评估并行探针容器或仅对重试镜头复用已通过结果。
+- 模板组件/字号体系变更：同步更新静态检查白名单、Skill、8 份黄金示例并用沙箱重新验证。
+

@@ -25,6 +25,7 @@ export const SubtitleTrack = ({chunks, bottom = 40}: Props) => {
 
   return (
     <div
+      data-roxy-subtitle="1"
       style={{
         position: 'absolute',
         left: '50%',

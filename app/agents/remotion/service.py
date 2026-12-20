@@ -116,6 +116,113 @@ _TERMINAL_RE = re.compile(
 _PAPER_CARD_RE = re.compile(
     r"from\s+['\"]\.\./components/PaperCard['\"]|<PaperCard\b"
 )
+_TS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/|//[^\n]*")
+_HEX_COLOR_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+_ALLOWED_HEX_COLORS = {"#fff", "#ffffff", "#000", "#000000"}
+_ALLOWED_FONT_SIZES = {20, 24, 28, 34, 42, 50, 68, 84, 132, 216}
+_TYPOGRAPHY_IMPORT_RE = re.compile(
+    r"from\s+['\"]\.\./components/typography['\"]"
+)
+_TYPOGRAPHY_COMPONENT_RE = re.compile(
+    r"<(?:Headline|BodyText|Kicker|Tag|IconBadge|ScenePanel|SafeContent)\b"
+)
+_PROBE_ISSUE_RE = re.compile(
+    r"\[probe\]\s+shot_(\d{4})\s+frame=[\d.]+:\s*(.+)"
+)
+
+
+def _strip_ts_comments(code: str) -> str:
+    return _TS_COMMENT_RE.sub("", code)
+
+
+def _check_design_system(code: str) -> None:
+    stripped = _strip_ts_comments(code)
+    if (
+        not re.search(r"from\s+['\"]\.\./components/StyleTheme['\"]", stripped)
+        or "useEpisodeStyle" not in stripped
+        or not (
+            re.search(r"useEpisodeStyle\s*\(\s*\)\s*\.\s*tokens", stripped)
+            or re.search(r"\{\s*tokens\b", stripped)
+        )
+    ):
+        raise RemotionPolicyError(
+            "必须从 '../components/StyleTheme' 导入 useEpisodeStyle，并用 "
+            "const t = useEpisodeStyle().tokens 读取当前风格 tokens；"
+            "配色、描边、阴影、字体不得脱离风格 tokens。"
+        )
+    if (
+        not _TYPOGRAPHY_IMPORT_RE.search(stripped)
+        or not _TYPOGRAPHY_COMPONENT_RE.search(stripped)
+    ):
+        raise RemotionPolicyError(
+            "必须从 '../components/typography' 导入并使用共享排版/版式组件"
+            "（SafeContent / ScenePanel / Headline / BodyText / Kicker / Tag / IconBadge）；"
+            "不要自己堆裸定位 div 和随意字号。"
+        )
+    if not re.search(r"from\s+['\"]\.\./components/Stage['\"]", stripped) or "<Stage" not in stripped:
+        raise RemotionPolicyError(
+            "必须使用 '../components/Stage' 的 <Stage> 作为舞台根节点，背景由 Stage 按当前风格渲染。"
+        )
+    bad_hex = sorted(
+        {
+            match.group(0).lower()
+            for match in _HEX_COLOR_RE.finditer(stripped)
+            if match.group(0).lower() not in _ALLOWED_HEX_COLORS
+        }
+    )
+    if bad_hex:
+        raise RemotionPolicyError(
+            "禁止裸 hex 颜色（" + "、".join(bad_hex[:6]) + "）；"
+            "请全部改用 useEpisodeStyle().tokens（如 t.accent / t.ink / t.surface）；"
+            "只允许纯白 #ffffff 与纯黑 #000000（或 #fff/#000）作特殊对比。"
+        )
+    for match in re.finditer(
+        r"fontFamily\s*[:=]\s*\{?\s*(['\"`])([^'\"`]+)\1", stripped
+    ):
+        raise RemotionPolicyError(
+            "禁止手写 fontFamily 字面量（"
+            + match.group(2)[:40]
+            + "）；必须使用 tokens 的 fontDisplay / fontBody / fontMono"
+            "（或从 ../theme 导入 FONT_FAMILY/FONT_SERIF/FONT_MONO），"
+            "通常直接用 typography 组件即可。"
+        )
+    bad_sizes: list[str] = []
+    for match in re.finditer(
+        r"fontSize\s*[:=]\s*\{?\s*['\"]?(\d+(?:\.\d+)?)", stripped
+    ):
+        raw = match.group(1)
+        value = float(raw)
+        if value != int(value) or int(value) not in _ALLOWED_FONT_SIZES:
+            bad_sizes.append(raw)
+    if bad_sizes:
+        allowed = "、".join(str(size) for size in sorted(_ALLOWED_FONT_SIZES))
+        found = "、".join(list(dict.fromkeys(bad_sizes))[:6])
+        raise RemotionPolicyError(
+            f"禁止随意字号（{found}）；请优先用 typography 组件的 size"
+            "（hero/display/title/headline/subtitle/lead/body/small/caption/micro），"
+            f"直接写 fontSize 时只允许：{allowed}。"
+        )
+
+
+def _check_sequence_timing(code: str, payload: dict) -> None:
+    stripped = _strip_ts_comments(code)
+    if "line_timings" in stripped:
+        raise RemotionPolicyError(
+            "不要直接在 TSX 中引用 line_timings（它只是输入 JSON 数据，不在代码作用域内）；"
+            "请把每句的 start_frame/end_frame 抄成常量（如 const LINES = [{from: 0, to: 62}, ...]），"
+            "再用 LINES[i].from 传给 <Sequence>。"
+        )
+    line_timings = payload.get("line_timings")
+    if not isinstance(line_timings, list) or len(line_timings) < 2:
+        return
+    if "<Sequence" in stripped:
+        return
+    raise RemotionPolicyError(
+        f"本镜头包含 {len(line_timings)} 句台词，必须使用 remotion 的 "
+        "<Sequence from={...}> 按 line_timings 的 start_frame/end_frame 分句编排"
+        "入场与切换（第一句从 0 帧开始，后续句在各自 start_frame 触发对应画面），"
+        "不要凭固定帧猜节奏。"
+    )
 
 
 def _check_character_motion(code: str, payload: dict) -> None:
@@ -400,6 +507,62 @@ def _prepare_workdir(episode_id: str) -> Path:
     return workdir
 
 
+def _shot_line_timings(item, fps: int) -> list[dict[str, Any]]:
+    shot = item.shot
+    duration_ms = max(1, item.end_ms - item.start_ms)
+    windows: list[tuple[str, int, str, int, int]] = []
+    if shot.lines:
+        total = sum(max(1, line.duration_ms) for line in shot.lines)
+        gap = max(0, duration_ms - total)
+        per_gap = gap // max(1, len(shot.lines))
+        cursor = 0
+        for index, line in enumerate(shot.lines):
+            span = max(1, line.duration_ms) + per_gap
+            line_end = (
+                duration_ms
+                if index == len(shot.lines) - 1
+                else min(duration_ms, cursor + span)
+            )
+            windows.append(
+                (line.line_id, int(line.seq or index + 1), line.text, cursor, line_end)
+            )
+            cursor = line_end
+    else:
+        windows.append(("", 1, shot.narration, 0, duration_ms))
+
+    timings: list[dict[str, Any]] = []
+    count = len(windows)
+    for index, (line_id, seq, text, start_ms, end_ms) in enumerate(windows, start=1):
+        start_ms = max(0, min(duration_ms, start_ms))
+        end_ms = min(duration_ms, max(start_ms + 1, end_ms))
+        if index == count:
+            end_ms = duration_ms
+        start_frame = max(
+            0, min(item.frame_count - 1, round(start_ms * fps / 1000))
+        )
+        if index == count:
+            end_frame = item.frame_count
+        else:
+            end_frame = max(
+                start_frame + 1,
+                min(item.frame_count, round(end_ms * fps / 1000)),
+            )
+        timings.append(
+            {
+                "index": index,
+                "seq": seq,
+                "line_id": line_id,
+                "text": text,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "start_frame": start_frame,
+                "end_frame": end_frame,
+                "duration_frames": max(1, end_frame - start_frame),
+            }
+        )
+    return timings
+
+
 def _episode_context(episode: Episode) -> dict[str, Any]:
     meta = episode.script_meta or {}
     return {
@@ -501,6 +664,7 @@ def _shot_payload(
             {"text": chunk.text, "start_ms": chunk.start_ms, "end_ms": chunk.end_ms}
             for chunk in item.chunks
         ],
+        "line_timings": _shot_line_timings(item, spec.fps),
         "previous_tail": previous_tail,
         "continuity": continuity,
         "visual_plan": visual_plan,
@@ -649,7 +813,7 @@ async def _generate_one(
         load_system_prompt(),
         prompt,
         temperature=0.4,
-        max_tokens=16384,
+        max_tokens=get_settings().remotion_shot_max_tokens,
     )
     data = json.loads(raw) if isinstance(raw, str) else raw
     result = ShotCodeOutput.model_validate(data)
@@ -691,6 +855,8 @@ async def _generate_one(
     _check_layering(code)
     _check_layout(code, payload)
     _check_motifs(code, payload)
+    _check_design_system(code)
+    _check_sequence_timing(code, payload)
     return result.model_copy(update={"code": code})
 
 
@@ -898,10 +1064,21 @@ async def generate_remotion_code(
             ),
             "continuity_group": item.shot.continuity_group or None,
             "scene": item.shot.scene or None,
-            "line_count": len(item.shot.lines),
+            "line_count": len(item.shot.lines) or 1,
+            "lines": [
+                {
+                    "line_id": line.line_id,
+                    "seq": int(line.seq or index),
+                    "text": line.text,
+                }
+                for index, line in enumerate(item.shot.lines, start=1)
+            ],
         }
         for item in timeline.shots
     ]
+    line_counts = {
+        int(item.shot.seq): max(1, len(item.shot.lines)) for item in timeline.shots
+    }
     llm = build_llm()
     active_plan: VisualPlan | None = None
     if settings.remotion_visual_plan_enabled:
@@ -913,7 +1090,9 @@ async def generate_remotion_code(
         ):
             try:
                 active_plan = validate_visual_plan(
-                    episode.visual_plan, expected_seqs
+                    episode.visual_plan,
+                    expected_seqs,
+                    line_counts=line_counts,
                 )
             except VisualPlanError as exc:
                 logger.warning(
@@ -1017,9 +1196,48 @@ async def generate_remotion_code(
             ):
                 parts.append(
                     "请调整布局：角色在左时所有图示和文字组件必须整体放在 "
-                    "x ≥ 840 的安全区（建议统一 x=900 / left={900}，宽度 ≤ 900），"
+                    "x ≥ 840 的安全区（建议用 SafeContent characterSide=\"left\"，"
+                    "统一 x=900 / width=860），"
                     "不要出现 x={0} 或 left={0}；角色在右时右边界 ≤ 1080；"
                     "角色居中时放在左侧 x ≤ 600 或右侧 x ≥ 1320。"
+                )
+            if any(
+                token in message
+                for token in (
+                    "文字重叠",
+                    "图形与角色重叠",
+                    "文字与角色重叠",
+                    "超出画面",
+                    "底部字幕区",
+                    "字号过小",
+                    "字体不合规",
+                    "内容元素过少",
+                    "占位过小",
+                    "没有可见内容",
+                )
+            ):
+                parts.append(
+                    "这是沙箱关键帧布局探针给出的几何检查失败：请按 1920×1080 坐标重新排版，"
+                    "用 SafeContent 限定内容区、ScenePanel 限定主场景板；"
+                    "文字用 typography 组件（Headline/BodyText/Kicker/Tag）控制层级，"
+                    "所有文字/图形留在 x 60–1860、y 100–920 安全区内，"
+                    "与角色至少留 40px 间距，元素之间至少留 24px 间距，"
+                    "不要用大面积空白或只有一两个元素的敷衍构图。"
+                )
+            if any(
+                token in message
+                for token in ("裸 hex", "随意字号", "fontFamily", "typography", "tokens")
+            ):
+                parts.append(
+                    "请严格遵守设计系统：从 '../components/typography' 导入共享组件并实际使用，"
+                    "从 useEpisodeStyle().tokens 取色/字体，删除所有裸 hex 颜色和字面量 fontFamily，"
+                    "直接把 fontSize 限定在 typography 的 10 级字号内（20/24/28/34/42/50/68/84/132/216）。"
+                )
+            if "Sequence" in message or "line_timings" in message:
+                parts.append(
+                    "请按输入里的 line_timings 逐句编排：第一句从 0 帧开始，"
+                    "后续每句用 <Sequence from={line_timings[i].start_frame}> 包裹对应阶段的画面，"
+                    "把入场/切换对齐到句子起点，最后一阶段保持到镜头结束。"
                 )
             parts.append(f"请修正以下问题并输出完整可运行的 TSX：{message}")
         return "\n".join(parts)
@@ -1182,10 +1400,14 @@ async def generate_remotion_code(
                 warmup_event.set()
         return results
 
-    async def regenerate_payload(payload: dict):
+    async def regenerate_payload(payload: dict, error_feedback: str = ""):
         async with semaphore:
             try:
-                return payload, await _generate_with_retry(payload), None
+                return (
+                    payload,
+                    await _generate_with_retry(payload, error_feedback=error_feedback),
+                    None,
+                )
             except Exception as exc:
                 return payload, None, str(exc)[:2000]
 
@@ -1318,89 +1540,175 @@ async def generate_remotion_code(
     )
 
     await set_codegen_phase(episode_id, "validating")
-    validation_error = None
-    for attempt in range(2):
+
+    def _probe_feedback_by_shot(text: str) -> dict[str, str]:
+        seq_to_id = {
+            int(item.shot.seq): item.shot.shot_id for item in timeline.shots
+        }
+        grouped: dict[str, list[str]] = {}
+        for match in _PROBE_ISSUE_RE.finditer(text):
+            shot_id = seq_to_id.get(int(match.group(1)))
+            if not shot_id:
+                continue
+            message = match.group(2).strip()
+            if message:
+                grouped.setdefault(shot_id, []).append(message)
+        return {
+            shot_id: "；".join(dict.fromkeys(messages))[:1800]
+            for shot_id, messages in grouped.items()
+        }
+
+    async def _apply_regenerated(retry_results) -> None:
+        nonlocal all_rows
+        for payload, result, error in retry_results:
+            item = timeline_by_id[payload["shot_id"]]
+            if error or result is None:
+                failures[payload["shot_id"]] = error or "empty result"
+                stale_path = workdir / _code_path(item.shot.seq)
+                if stale_path.is_file():
+                    stale_path.unlink()
+                await _upsert_shot_row(
+                    session,
+                    episode_id=episode_id,
+                    shot_id=payload["shot_id"],
+                    composition_id=payload["composition_id"],
+                    code_hash="",
+                    code_path=_code_path(item.shot.seq),
+                    input_hash=payload["input_hash"],
+                    prompt_hash_value=prompt_hash_value,
+                    model=model,
+                    image_digest=image_digest,
+                    status="FAILED",
+                    error=error,
+                )
+                continue
+            (workdir / _code_path(item.shot.seq)).write_text(
+                result.code, encoding="utf-8"
+            )
+            failures.pop(payload["shot_id"], None)
+            await _upsert_shot_row(
+                session,
+                episode_id=episode_id,
+                shot_id=payload["shot_id"],
+                composition_id=payload["composition_id"],
+                code_hash=hashlib.sha256(result.code.encode("utf-8")).hexdigest(),
+                code_path=_code_path(item.shot.seq),
+                input_hash=payload["input_hash"],
+                prompt_hash_value=prompt_hash_value,
+                model=model,
+                image_digest=image_digest,
+                status="PENDING",
+                error=None,
+            )
+        all_rows = list(
+            await session.scalars(
+                select(RemotionShot).where(RemotionShot.episode_id == episode_id)
+            )
+        )
+        _write_root(
+            workdir,
+            all_rows,
+            shot_by_id,
+            frame_counts,
+            spec,
+            subtitles_by_shot,
+            shot_styles,
+        )
+
+    overall_error: str | None = None
+    failed_shot_errors: dict[str, str] = {}
+    for attempt in range(3):
         if await cancelled():
             raise TaskCancelled("remotion codegen cancelled by user")
         try:
             docker.validate_workdir(workdir)
-            validation_error = None
-            break
         except docker.RemotionDockerError as exc:
-            validation_error = str(exc)
-            if attempt != 0 or not payloads:
+            compile_error = str(exc)
+            overall_error = compile_error
+            failed_shot_errors = {}
+            if attempt >= 2 or not payloads:
                 break
             affected = {
                 payload["shot_id"]
                 for payload in payloads
                 if f"shot_{timeline_by_id[payload['shot_id']].shot.seq:04d}"
-                in validation_error
+                in compile_error
             }
             if not affected:
                 break
             retry_payloads = [
                 payload for payload in payloads if payload["shot_id"] in affected
             ]
+            feedback_by_shot: dict[str, str] = {}
+            for payload in retry_payloads:
+                seq = timeline_by_id[payload["shot_id"]].shot.seq
+                detail_lines = [
+                    line.strip()
+                    for line in compile_error.splitlines()
+                    if f"shot_{seq:04d}" in line
+                ]
+                detail = "\n".join(detail_lines[:16]) or compile_error.strip()[-1200:]
+                feedback_by_shot[payload["shot_id"]] = _retry_feedback(
+                    RemotionError(f"编译/组件校验失败：{detail}"), ""
+                )
             if await cancelled():
                 raise TaskCancelled("remotion codegen cancelled by user")
             retry_results = await asyncio.gather(
-                *(regenerate_payload(payload) for payload in retry_payloads)
+                *(
+                    regenerate_payload(
+                        payload, feedback_by_shot.get(payload["shot_id"], "")
+                    )
+                    for payload in retry_payloads
+                )
             )
             if await cancelled():
                 raise TaskCancelled("remotion codegen cancelled by user")
-            for payload, result, error in retry_results:
-                item = timeline_by_id[payload["shot_id"]]
-                if error or result is None:
-                    failures[payload["shot_id"]] = error or "empty result"
-                    stale_path = workdir / _code_path(item.shot.seq)
-                    if stale_path.is_file():
-                        stale_path.unlink()
-                    await _upsert_shot_row(
-                        session,
-                        episode_id=episode_id,
-                        shot_id=payload["shot_id"],
-                        composition_id=payload["composition_id"],
-                        code_hash="",
-                        code_path=_code_path(item.shot.seq),
-                        input_hash=payload["input_hash"],
-                        prompt_hash_value=prompt_hash_value,
-                        model=model,
-                        image_digest=image_digest,
-                        status="FAILED",
-                        error=error,
+            await _apply_regenerated(retry_results)
+            continue
+
+        if not settings.remotion_layout_probe_enabled:
+            overall_error = None
+            failed_shot_errors = {}
+            break
+        try:
+            docker.probe_workdir(workdir, frames=settings.remotion_probe_frames)
+            overall_error = None
+            failed_shot_errors = {}
+            break
+        except docker.RemotionDockerError as exc:
+            probe_text = str(exc)
+            per_shot = _probe_feedback_by_shot(probe_text)
+            overall_error = f"layout probe failed: {probe_text[-2500:]}"
+            failed_shot_errors = {
+                shot_id: f"布局探针未通过：{message}"
+                for shot_id, message in per_shot.items()
+            }
+            if attempt >= 2 or not per_shot:
+                break
+            retry_payloads = [
+                payload for payload in payloads if payload["shot_id"] in per_shot
+            ]
+            if not retry_payloads:
+                break
+            if await cancelled():
+                raise TaskCancelled("remotion codegen cancelled by user")
+            retry_results = await asyncio.gather(
+                *(
+                    regenerate_payload(
+                        payload,
+                        _retry_feedback(
+                            RemotionError(
+                                f"布局探针检查失败：{per_shot.get(payload['shot_id'], '')}"
+                            ),
+                            "",
+                        ),
                     )
-                    continue
-                (workdir / _code_path(item.shot.seq)).write_text(
-                    result.code, encoding="utf-8"
-                )
-                await _upsert_shot_row(
-                    session,
-                    episode_id=episode_id,
-                    shot_id=payload["shot_id"],
-                    composition_id=payload["composition_id"],
-                    code_hash=hashlib.sha256(result.code.encode("utf-8")).hexdigest(),
-                    code_path=_code_path(item.shot.seq),
-                    input_hash=payload["input_hash"],
-                    prompt_hash_value=prompt_hash_value,
-                    model=model,
-                    image_digest=image_digest,
-                    status="PENDING",
-                    error=None,
-                )
-            all_rows = list(
-                await session.scalars(
-                    select(RemotionShot).where(RemotionShot.episode_id == episode_id)
+                    for payload in retry_payloads
                 )
             )
-            _write_root(
-                workdir,
-                all_rows,
-                shot_by_id,
-                frame_counts,
-                spec,
-                subtitles_by_shot,
-                shot_styles,
-            )
+            if await cancelled():
+                raise TaskCancelled("remotion codegen cancelled by user")
+            await _apply_regenerated(retry_results)
 
     all_rows = list(
         await session.scalars(
@@ -1409,11 +1717,33 @@ async def generate_remotion_code(
     )
     if await cancelled():
         raise TaskCancelled("remotion codegen cancelled by user")
+    if overall_error and failed_shot_errors:
+        failures.update(failed_shot_errors)
     for row in all_rows:
         if row.status in {"PENDING", "GENERATED"}:
-            row.status = "READY" if validation_error is None else "FAILED"
-            row.error = validation_error
+            if overall_error is None:
+                row.status = "READY"
+                row.error = None
+            elif failed_shot_errors:
+                if row.shot_id in failed_shot_errors:
+                    row.status = "FAILED"
+                    row.error = failed_shot_errors[row.shot_id]
+                else:
+                    row.status = "READY"
+                    row.error = None
+            else:
+                row.status = "FAILED"
+                row.error = overall_error
     await session.flush()
+    _write_root(
+        workdir,
+        all_rows,
+        shot_by_id,
+        frame_counts,
+        spec,
+        subtitles_by_shot,
+        shot_styles,
+    )
 
     meta = _meta_from_rows(
         episode,
@@ -1443,8 +1773,8 @@ async def generate_remotion_code(
             episode_id,
         )
 
-    if validation_error and not any(row.status == "READY" for row in all_rows):
-        raise RemotionError(f"Remotion validation failed: {validation_error}")
+    if overall_error and not any(row.status == "READY" for row in all_rows):
+        raise RemotionError(f"Remotion validation failed: {overall_error}")
     await set_codegen_phase(episode_id, "done")
     return {"meta": meta.model_dump(), "failures": failures}
 

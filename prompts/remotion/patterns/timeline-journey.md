@@ -6,134 +6,232 @@
 
 ## 构图骨架（1920×1080）
 
-- 无角色：横向时间轴走 `x=140..1780, y=520–560`；里程碑交替放在轴上方/下方（上节点 `y=170–440`，下节点 `y=620–880`），每个节点含年份/阶段标签 + 图标/短说明。
-- 有角色：角色在左时轴改为 `x=860..1800`，节点可只在上方或改纵向轴（`x=1100`, `y=150–880`）；角色在右镜像。轴不能穿过角色身体。
-- 纵向轴版本：轴在 `x=360` 或 `x=1500`，3–5 个节点沿 y 分布，说明在轴右侧/左侧；适合有角色或信息较多时。
-- 底部 `y≥940` 留给字幕。
+- 无角色：横向时间轴 `x=140..1780, y=520–580`；里程碑交替放上方 `y=170–460` / 下方 `y=630–890`，每个节点含阶段标签 + 图标 + 短说明。
+- 有角色：优先用 `<SafeContent characterSide="left|right">`，其内为 860×780 局部坐标。角色在左时常用**纵向时间轴**：轴线 `x=84, y=170..660`，4 个里程碑纵向排列 `y=170/300/430/560`，左侧 `IconBadge` 压在轴上，右侧 `Tag`（年份/阶段）+ `Headline` + `BodyText`；角色在右镜像。横向轴也可用 `x=0..860, y=330`。
+- 时间轴：主线 `t.line` + 进度高亮线 `t.accent` + 节点圆/方块；节点间可用短刻度增强节奏。
+- 里程碑：每个节点必须有 `Glyph` 图标 + 年份/阶段 + 一行关键词；不要空节点。底部舞台 `y≥940` 留给字幕（SafeContent 内 y≤780）。
 
 ## 元素与母题
 
-- 时间轴：主线 + 进度高亮线（`tokens.accent`）+ 圆形/方块节点；节点之间有刻度/短竖线增强节奏。
-- 里程碑：每个节点必须有 `Glyph` 图标 + 阶段/年份 + 一行关键词；不要空节点。
-- 移动标记：一个发光圆点/角色小图标沿轴移动，位置由 `frame` 与台词进度计算。
+- 时间轴主线 + 进度高亮线 + 节点；高亮进度随台词阶段推进。
+- 里程碑：图标（`IconBadge`/`Glyph`）+ `Tag` 年份/阶段 + `Headline` 关键词 + `BodyText` 一行说明；全部用 tokens 与 typography 组件。
+- 移动标记：一个发光圆点/角色小图标沿轴移动，位置由 `frame` 与台词进度计算；必须确定性。
 - 母题若指定：把母题作为旅程中的旅人或节点插图，添加 `data-motif="<id>"`，保持造型一致。
+- 禁止裸 hex、字面量字体与随意字号。
 
 ## 动效节奏
 
-- 0–12 帧：时间轴从左端生长出来（可用 `clipPath`/宽度从 0 到 100%，或 `Rule` 的 `p` 属性），轴头标记弹出。
-- 12–75%：移动标记按台词推进到每个节点；节点到达时放大/点亮并弹出标签（标签 stagger 4 帧），未到达节点保持低对比但可见。
-- 节点切换：当前节点用强调色高亮，前一个回到常规；不要同时亮所有节点。
-- 75%–结束：最后一个节点/终点点亮并保持完整，不要整体淡出。
+- 按 `shot_plan.motion_beats` + `line_timings`：镜头有 ≥2 句时用 `<Sequence from={LINES[i].from}>` 分阶段。
+- 第一句：时间轴从左/上端生长出来（宽度/高度由 0 到 100%，或用 `Rule` 的 `p` 属性），前 1–2 个节点从侧面冲入；第二句：后续节点逐个到达（位移 ≥300px 或 scale 0.7→1.05→1），标签 stagger 4 帧；第三句：终点节点高亮/定格并给结论，保持到镜头结束。
+- 节点切换：当前节点用 `t.accent` 高亮，前一个回到常规；不要同时亮所有节点。
+- 最后一帧（约 92%）轴线、全部里程碑和结论完整可见。
 
-## 关键片段（示例）
+## 黄金示例（手工版标准）
+
+> 示例假设角色在左，`SafeContent characterSide="left"` 提供 860×780 局部坐标；无角色时省略 `characterSide`（宽 1680）。`LINES` 的帧数必须抄自输入 `line_timings` 的真实值（`from=start_frame`、`to=end_frame`）；`line_timings` 只是输入 JSON 数据，不要在 TSX 里直接引用 `line_timings` 变量。
 
 ```tsx
-import {useCurrentFrame, useVideoConfig} from 'remotion';
+import {Sequence, useCurrentFrame, useVideoConfig} from 'remotion';
 import {Stage} from '../components/Stage';
-import {Glyph, type GlyphName} from '../components/Glyph';
-import {EASE_OUT, enterStyle, ip, sp} from '../components/motion';
+import {Character} from '../components/Character';
+import {
+  SafeContent, Headline, BodyText, Kicker, Tag, IconBadge,
+} from '../components/typography';
+import type {GlyphName} from '../components/Glyph';
+import {enterStyle, ip, sp} from '../components/motion';
 import {useEpisodeStyle} from '../components/StyleTheme';
 
-const STEPS: {year: string; label: string; icon: GlyphName}[] = [
-  {year: '2022', label: '规则系统', icon: 'gear'},
-  {year: '2023', label: '检索增强', icon: 'search'},
-  {year: '2024', label: '工具调用', icon: 'tool'},
-  {year: '2025', label: '自主 Agent', icon: 'robot'},
+const LINES = [
+  {from: 0, to: 66},
+  {from: 66, to: 132},
+  {from: 132, to: 196},
 ];
 
-export const Shot_0001 = () => {
+const STEPS: {
+  year: string; title: string; note: string; icon: GlyphName;
+  tone: 'accent' | 'accent2' | 'accent3'; y: number;
+}[] = [
+  {year: '2022', title: '规则系统', note: '人工写死所有规则', icon: 'gear', tone: 'accent2', y: 170},
+  {year: '2023', title: '检索增强', note: '先查资料再回答', icon: 'search', tone: 'accent', y: 300},
+  {year: '2024', title: '工具调用', note: '会搜索也会计算', icon: 'tool', tone: 'accent3', y: 430},
+  {year: '2025', title: '智能体', note: '自己规划并执行', icon: 'target', tone: 'accent', y: 560},
+];
+
+const AxisAndFirst = () => {
   const frame = useCurrentFrame();
-  const {fps, durationInFrames} = useVideoConfig();
+  const {fps} = useVideoConfig();
   const t = useEpisodeStyle().tokens;
-  const progress = ip(frame, [8, durationInFrames * 0.78], [0, 1], EASE_OUT);
-  const x1 = 160;
-  const x2 = 1760;
-  const markerX = x1 + (x2 - x1) * progress;
+  const grow = ip(frame, [0, 28], [0, 1]);
+  const dotY = 198 + ip(frame, [10, 46], [0, 130]);
   return (
-    <Stage>
+    <>
       <div
         style={{
-          position: 'absolute',
-          left: x1,
-          top: 532,
-          width: x2 - x1,
-          height: 8,
+          position: 'absolute', left: 82, top: 170, width: 4, height: 492 * grow,
           background: t.line,
-          opacity: 0.35,
         }}
       />
       <div
         style={{
-          position: 'absolute',
-          left: x1,
-          top: 532,
-          width: (x2 - x1) * progress,
-          height: 8,
-          background: t.accent,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: markerX - 20,
-          top: 516,
-          width: 40,
-          height: 40,
-          borderRadius: 999,
-          background: t.accent,
+          position: 'absolute', left: 76, top: dotY - 8, width: 16, height: 16,
+          background: t.accent, borderRadius: 8,
           boxShadow: t.shadow,
         }}
       />
-      {STEPS.map((step, index) => {
-        const nx = x1 + ((x2 - x1) / (STEPS.length - 1)) * index;
-        const reached = markerX >= nx - 2;
-        const pop = sp(frame, fps, index * 6, 13, 130);
-        const above = index % 2 === 0;
+      {[0, 1].map((index) => {
+        const step = STEPS[index];
+        const p = sp(frame, fps, 4 + index * 9, 13, 115);
         return (
-          <div key={step.year} style={{position: 'absolute', left: nx - 150, top: 0, width: 300}}>
+          <div key={step.year} style={{position: 'absolute', inset: 0}}>
             <div
               style={{
-                position: 'absolute',
-                left: 130,
-                top: 510,
-                width: 40,
-                height: 40,
-                borderRadius: 999,
-                background: reached ? t.accent : t.surface,
-                border: `${t.borderWidth}px solid ${t.accent}`,
-              }}
-            />
-            <div
-              style={{
-                position: 'absolute',
-                top: above ? 190 : 620,
-                left: 0,
-                width: 300,
-                textAlign: 'center',
-                color: reached ? t.ink : t.inkSoft,
-                opacity: Math.min(1, pop * 1.4),
-                transform: `translateY(${(1 - pop) * (above ? -180 : 180)}px) scale(${0.9 + pop * 0.1})`,
+                position: 'absolute', left: 56, top: step.y + 8,
+                ...enterStyle(p, index % 2 === 0 ? -320 : 320, 0, 0.8, index % 2 === 0 ? -4 : 4),
               }}
             >
-              <Glyph name={step.icon} size={76} color={reached ? t.accent : t.inkSoft} />
-              <div style={{fontFamily: t.fontMono, fontSize: 40, fontWeight: 800, marginTop: 10}}>
-                {step.year}
-              </div>
-              <div style={{fontFamily: t.fontBody, fontSize: 40, fontWeight: 700}}>
-                {step.label}
-              </div>
+              <IconBadge name={step.icon} tone={step.tone} size={56} iconSize={30} />
+            </div>
+            <div
+              style={{
+                position: 'absolute', left: 140, top: step.y + 8,
+                ...enterStyle(p, index % 2 === 0 ? -320 : 320, 0, 0.86, 0),
+              }}
+            >
+              <Tag tone={step.tone} variant="outline">{step.year}</Tag>
+            </div>
+            <div
+              style={{
+                position: 'absolute', left: 280, top: step.y - 6, width: 560,
+                ...enterStyle(p, 300, 0, 0.9, 0),
+              }}
+            >
+              <Headline size="subtitle">{step.title}</Headline>
+              <BodyText size="caption" tone="inkSoft" style={{marginTop: 6}}>
+                {step.note}
+              </BodyText>
             </div>
           </div>
         );
       })}
+    </>
+  );
+};
+
+const NextSteps = () => {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  return (
+    <>
+      {[2, 3].map((index) => {
+        const step = STEPS[index];
+        const p = sp(frame, fps, (index - 2) * 8, 13, 115);
+        return (
+          <div key={step.year} style={{position: 'absolute', inset: 0}}>
+            <div
+              style={{
+                position: 'absolute', left: 56, top: step.y + 8,
+                ...enterStyle(p, 0, 220, 0.7, 3),
+              }}
+            >
+              <IconBadge name={step.icon} tone={step.tone} size={56} iconSize={30} />
+            </div>
+            <div
+              style={{
+                position: 'absolute', left: 140, top: step.y + 8,
+                ...enterStyle(p, 0, 220, 0.82, 0),
+              }}
+            >
+              <Tag tone={step.tone} variant="outline">{step.year}</Tag>
+            </div>
+            <div
+              style={{
+                position: 'absolute', left: 280, top: step.y - 6, width: 560,
+                ...enterStyle(p, 0, 240, 0.9, 0),
+              }}
+            >
+              <Headline size="subtitle">{step.title}</Headline>
+              <BodyText size="caption" tone="inkSoft" style={{marginTop: 6}}>
+                {step.note}
+              </BodyText>
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+};
+
+const FinaleStage = () => {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const t = useEpisodeStyle().tokens;
+  const p = sp(frame, fps, 0, 12, 105);
+  return (
+    <>
+      <div
+        style={{
+          position: 'absolute', left: 46, top: 558, width: 814, height: 102,
+          border: `3px solid ${t.accent}`, boxSizing: 'border-box',
+          opacity: ip(frame, [0, 10], [0, 1]),
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute', left: 140, top: 690,
+          ...enterStyle(p, -400, 0, 0.86, -4),
+        }}
+      >
+        <Tag tone="accent" icon="flag">每一步都建立在前一步之上</Tag>
+      </div>
+    </>
+  );
+};
+
+export const Shot_0001 = () => {
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
+  const enter = sp(frame, fps, 0, 14, 110);
+  const idle = Math.sin(frame / 18) * 7;
+  const gesture = sp(frame, fps, LINES[2].from, 12, 90);
+  return (
+    <Stage>
+      <Character
+        src="assets/character.png"
+        side="left"
+        height={1000}
+        offsetX={(1 - enter) * -460 + idle + gesture * 28}
+        opacity={Math.min(1, enter * 1.6)}
+        scale={0.94 + enter * 0.06 + gesture * 0.02}
+        rotate={(1 - enter) * -2}
+      />
+      <SafeContent characterSide="left">
+        <Kicker style={{position: 'absolute', left: 0, top: 0}}>
+          TIMELINE · 一条演进路线
+        </Kicker>
+        <Headline
+          size="headline"
+          style={{position: 'absolute', left: 0, top: 46, width: 860}}
+        >
+          能力是怎么长出来的
+        </Headline>
+        <Sequence from={LINES[0].from}>
+          <AxisAndFirst />
+        </Sequence>
+        <Sequence from={LINES[1].from}>
+          <NextSteps />
+        </Sequence>
+        <Sequence from={LINES[2].from}>
+          <FinaleStage />
+        </Sequence>
+      </SafeContent>
     </Stage>
   );
 };
 ```
-（当有角色时，将 `x1/x2` 改为安全区范围，或改成纵向时间轴。）
 
 ## 错误示范
 
-- 时间轴只有 1–2 个点，像普通标题；至少 3 个里程碑。
-- 节点文字压在轴上或上下节点撞在一起；保持上下交替与足够间距。
-- 移动标记跳跃与节点触发不同步；用同一个 `progress` 驱动轴、标记和节点高亮。
+- 只有一条线和空节点，没有图标/年份/关键词；或节点全部同时亮起没有沿轴推进。
+- 时间轴穿过角色身体，或里程碑压到 `y≥940` 字幕区；文字与图标重叠。
+- 最后只剩终点点亮，其他节点被卸载导致画面元素少于 4 个或大片留白。
+- 多句镜头不用 `<Sequence>`；裸 hex、字面量字体、随意字号会被静态检查打回。

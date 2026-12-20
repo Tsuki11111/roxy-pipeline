@@ -28,15 +28,19 @@ from app.models.core import (
     Shot,
 )
 
-CODE = """import {AbsoluteFill, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+CODE = """import {spring, useCurrentFrame, useVideoConfig} from 'remotion';
+import {Stage} from '../components/Stage';
 import {Character} from '../components/Character';
+import {SafeContent, Headline} from '../components/typography';
+import {useEpisodeStyle} from '../components/StyleTheme';
 
 export const Shot_0001 = () => {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
+  const t = useEpisodeStyle().tokens;
   const enter = spring({frame, fps, config: {damping: 14, stiffness: 110}});
   return (
-    <AbsoluteFill style={{backgroundColor: '#f3eee3'}}>
+    <Stage>
       <Character
         src="assets/character.png"
         side="left"
@@ -44,7 +48,12 @@ export const Shot_0001 = () => {
         opacity={enter}
         scale={0.94 + enter * 0.06}
       />
-    </AbsoluteFill>
+      <SafeContent characterSide="left">
+        <Headline style={{position: 'absolute', left: 0, top: 0, color: t.ink}}>
+          测试镜头
+        </Headline>
+      </SafeContent>
+    </Stage>
   );
 };
 """
@@ -95,8 +104,8 @@ class LayoutRetryRemotionLLM(FakeRemotionLLM):
                 "schema_version": "1",
                 "component_name": "Shot_0001",
                 "code": CODE.replace(
-                    "</AbsoluteFill>",
-                    "      <Diagram x={0} top={100} />\n    </AbsoluteFill>",
+                    "</Stage>",
+                    "      <Diagram x={0} top={100} />\n    </Stage>",
                 ),
                 "summary": "bad layout",
             }
@@ -267,7 +276,9 @@ def test_remotion_prompt_reuses_cached_prefix():
     assert "背景与文字" in style_guide
     assert "PaperCard" not in style_guide
     assert "FONT_FAMILY" in system
-    assert "字体硬规则" in first
+    assert "设计系统与排版组件" in first
+    assert "line_timings" in first
+    assert "typography" in system
 
 
 def test_generate_one_rejects_caption():

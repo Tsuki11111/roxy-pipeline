@@ -38,8 +38,8 @@ export const Character = ({
       : `translateX(${offsetX}px)`;
 
   return (
-    <Img
-      src={assetSrc(src)}
+    <div
+      data-roxy-character="1"
       style={{
         position: 'absolute',
         left,
@@ -54,10 +54,16 @@ export const Character = ({
           blur,
         )}px)`,
         willChange: 'transform, opacity, filter',
+        pointerEvents: 'none',
         ...style,
         // 角色固定在内容下方；Stage 的 isolation 保证它仍在舞台背景之上。
         zIndex: Math.min(zIndex, -1),
       }}
-    />
+    >
+      <Img
+        src={assetSrc(src)}
+        style={{display: 'block', height: '100%', width: 'auto', maxWidth: 'none'}}
+      />
+    </div>
   );
 };

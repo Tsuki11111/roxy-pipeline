@@ -21,64 +21,75 @@ const PaperStage = ({children}: {children: React.ReactNode}) => (
     }}
   >
     <div
+      data-roxy-backdrop="1"
       style={{
         position: 'absolute',
         inset: 0,
-        background:
-          'radial-gradient(circle at 16% 12%, rgba(191,91,59,0.055), transparent 30%), radial-gradient(circle at 86% 84%, rgba(119,133,111,0.07), transparent 32%)',
-      }}
-    />
-    <div
-      style={{
-        position: 'absolute',
-        inset: 0,
-        backgroundImage:
-          'radial-gradient(rgba(35,32,27,0.045) 0.7px, transparent 0.7px)',
-        backgroundSize: '6px 6px',
-        opacity: 0.55,
-      }}
-    />
-    <div
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 0,
-        height: 230,
-        background:
-          'linear-gradient(to bottom, rgba(35,32,27,0), rgba(35,32,27,0.07))',
-      }}
-    />
-    <div
-      style={{
-        position: 'absolute',
-        left: 70,
-        right: 70,
-        bottom: 196,
-        height: 1,
-        background: 'rgba(35,32,27,0.16)',
-      }}
-    />
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      style={{
-        position: 'absolute',
-        right: 62,
-        top: 52,
-        width: 118,
-        height: 118,
-        color: '#bf5b3b',
-        opacity: 0.1,
+        zIndex: -2,
+        pointerEvents: 'none',
+        overflow: 'hidden',
       }}
     >
-      <path
-        d="M16 2v28M2 16h28M7 7l18 18M25 7 7 25"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          background:
+            'radial-gradient(circle at 16% 12%, rgba(191,91,59,0.055), transparent 30%), radial-gradient(circle at 86% 84%, rgba(119,133,111,0.07), transparent 32%)',
+        }}
       />
-    </svg>
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          backgroundImage:
+            'radial-gradient(rgba(35,32,27,0.045) 0.7px, transparent 0.7px)',
+          backgroundSize: '6px 6px',
+          opacity: 0.55,
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: 230,
+          background:
+            'linear-gradient(to bottom, rgba(35,32,27,0), rgba(35,32,27,0.07))',
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: 70,
+          right: 70,
+          bottom: 196,
+          height: 1,
+          background: 'rgba(35,32,27,0.16)',
+        }}
+      />
+      <svg
+        viewBox="0 0 32 32"
+        fill="none"
+        style={{
+          position: 'absolute',
+          right: 62,
+          top: 52,
+          width: 118,
+          height: 118,
+          color: '#bf5b3b',
+          opacity: 0.1,
+        }}
+      >
+        <path
+          d="M16 2v28M2 16h28M7 7l18 18M25 7 7 25"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    </div>
     {children}
   </AbsoluteFill>
 );
@@ -873,34 +884,40 @@ export const Stage = ({children}: Props) => {
   const theme = useEpisodeStyle();
   const frame = useCurrentFrame();
 
-  if (theme.id === DEFAULT_STYLE_ID) {
-    return <PaperStage>{children}</PaperStage>;
-  }
-
   return (
-    <AbsoluteFill
-      style={{
-        background: theme.stage.background,
-        color: theme.stage.text,
-        fontFamily: FONT_FAMILY,
-        overflow: 'hidden',
-        // 独立层叠上下文：风格背景在角色下方（zIndex -2 < -1），
-        // 图示与文字保持在上方。
-        isolation: 'isolate',
-      }}
+    <div
+      data-roxy-stage="1"
+      style={{position: 'absolute', inset: 0, overflow: 'hidden'}}
     >
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          zIndex: -2,
-          pointerEvents: 'none',
-          overflow: 'hidden',
-        }}
-      >
-        <StyleBackdrop id={theme.id} frame={frame} />
-      </div>
-      {children}
-    </AbsoluteFill>
+      {theme.id === DEFAULT_STYLE_ID ? (
+        <PaperStage>{children}</PaperStage>
+      ) : (
+        <AbsoluteFill
+          style={{
+            background: theme.stage.background,
+            color: theme.stage.text,
+            fontFamily: FONT_FAMILY,
+            overflow: 'hidden',
+            // 独立层叠上下文：风格背景在角色下方（zIndex -2 < -1），
+            // 图示与文字保持在上方。
+            isolation: 'isolate',
+          }}
+        >
+          <div
+            data-roxy-backdrop="1"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: -2,
+              pointerEvents: 'none',
+              overflow: 'hidden',
+            }}
+          >
+            <StyleBackdrop id={theme.id} frame={frame} />
+          </div>
+          {children}
+        </AbsoluteFill>
+      )}
+    </div>
   );
 };

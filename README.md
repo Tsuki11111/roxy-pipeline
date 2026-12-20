@@ -13,7 +13,7 @@
 **本地单机 AI 科普视频工具**：从文章导入、AI 拆解润色、分镜，到逐句 TTS、Remotion 逐镜头渲染、ffmpeg 拼接的全自动流水线。默认 SQLite + 本地文件系统 + 单个 Redis，前端由 FastAPI 直接托管。
 
 **定位**：个人自用、Windows 单机运行；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守[需求文档第 11 章](docs/AI科普视频Agent系统需求分析文档.md)。
-**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台（含模型配置页与资产库导入/导出/删除） + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索 + Remotion 模板基础件与全片视觉规划（P1/P2）已跑通；质检模块已移除，渲染完成直接进入 READY，由用户自行质检；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
+**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台（含模型配置页与资产库导入/导出/删除） + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索 + Remotion 模板基础件与全片视觉规划（P1/P2）已跑通 + Remotion 画面质量四步优化（设计与排版组件、逐句时间轴、布局蓝图、确定性布局探针 P3，2026-12-20）；质检模块已移除，渲染完成直接进入 READY，由用户自行质检；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 
 <p align="center">
   <img src="docs/assets/showcase-promo.webp" alt="Roxy Pipeline 宣传图" width="100%" />
@@ -93,6 +93,7 @@ workflow       agent           media         asset         render
 | 渲染联网图片 | ✅ Remotion 生成前由镜头 Agent 自主调用 DeepSeek `deepseek_web_search` 搜索并下载网络图片，规范化后入库 `web_image`，通过 `staticFile` 渲染进镜头；搜索失败自动降级 |
 | 系列与视频分离 | ✅ 2026-12-20：视频可独立存在；每个系列至少 1 个视频，视频页提供「添加到系列」，系列页管理/删除系列（删除保留视频，空系列自动清理） |
 | Remotion 模板与视觉规划（P1/P2） | ✅ 2026-12-20：16 风格语义 tokens + motion/Glyph/shapes 基础件；新增 8 种构图模式配方；生成前一次全片视觉规划写入 `episode.visual_plan` 并注入逐镜生成（规划失败降级、风格切换复用、`GET /remotion` 返回 visual_plan） |
+| Remotion 画面质量（P3） | ✅ 2026-12-20：`typography.tsx` 共享排版组件 + tokens/Stage/字号静态检查（禁裸 hex 与随意字号）；`line_timings` 逐句 `<Sequence>`；规划 `layout` 蓝图 + 逐句 `motion_beats`；8 份手工版黄金示例；沙箱 DOM 几何探针检查重叠/角色/字幕区/字号，按镜头打回重生（不引入 AI 视觉质检） |
 | M5.2 成本与监控 | ⏳ token/TTS 成本报表、告警与运维面板 |
 
 ## 界面预览

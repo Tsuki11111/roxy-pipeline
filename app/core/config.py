@@ -126,6 +126,11 @@ class Settings(BaseSettings):
     remotion_codegen_max_shots: int = 200
     remotion_validate_timeout_s: float = 300.0
     remotion_render_timeout_s: float = 600.0
+    # 沙箱确定性布局探针：关键帧渲染 + DOM 边界检查，不通过时自动打回重生成。
+    remotion_layout_probe_enabled: bool = True
+    remotion_probe_frames: str = "0.92"
+    remotion_probe_timeout_s: float = 600.0
+    remotion_shot_max_tokens: int = 24576
     remotion_only: bool = True
     remotion_version: str = "4.0.539"
     # 渲染时由镜头 Agent 自主调用 DeepSeek 联网工具搜索网络图片；失败自动降级。

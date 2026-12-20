@@ -314,15 +314,19 @@ class StyleAwareLLM:
         name = re.findall(r'"component_name":\s*"(Shot_\d+)"', user)[-1]
         seq = int(name.split("_")[1])
         code = f"""import {{spring, useCurrentFrame, useVideoConfig}} from 'remotion';
+import {{Stage}} from '../components/Stage';
 import {{Character}} from '../components/Character';
+import {{SafeContent, Headline}} from '../components/typography';
+import {{useEpisodeStyle}} from '../components/StyleTheme';
 
 export const {name} = () => {{
   const frame = useCurrentFrame();
   const {{fps}} = useVideoConfig();
+  const t = useEpisodeStyle().tokens;
   const enter = spring({{frame, fps, config: {{damping: 14, stiffness: 110}}}});
   const idle = Math.sin(frame / 18) * 6;
   return (
-    <>
+    <Stage>
       <Character
         src="assets/character.png"
         side="left"
@@ -331,22 +335,17 @@ export const {name} = () => {{
         scale={{0.94 + enter * 0.06}}
         rotate={{(1 - enter) * -2}}
       />
-      <div
-        style={{{{
-          position: 'absolute',
-          left: 900,
-          top: 160,
-          width: 820,
-          fontSize: 64,
-          lineHeight: 1.5,
-          color: '#151433',
-          opacity: enter,
-          transform: `translateY(${{(1 - enter) * -140}}px)`,
-        }}}}
-      >
-        风格测试
-      </div>
-    </>
+      <SafeContent characterSide="left">
+        <Headline
+          size="headline"
+          style={{{{position: 'absolute', left: 0, top: 40, width: 820,
+            color: t.ink, opacity: enter,
+            transform: `translateY(${{(1 - enter) * -140}}px)`}}}}
+        >
+          风格测试
+        </Headline>
+      </SafeContent>
+    </Stage>
   );
 }};
 """

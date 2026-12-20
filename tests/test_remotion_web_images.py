@@ -302,23 +302,29 @@ class WebSearchRemotionLLM:
             "import {Img, spring, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';\n"
             "import {Stage} from '../components/Stage';\n"
             "import {Character} from '../components/Character';\n"
+            "import {SafeContent, Headline} from '../components/typography';\n"
+            "import {useEpisodeStyle} from '../components/StyleTheme';\n"
             "export const Shot_0001 = () => {\n"
             "  const frame = useCurrentFrame();\n"
             "  const {fps} = useVideoConfig();\n"
+            "  const t = useEpisodeStyle().tokens;\n"
             "  const enter = spring({frame, fps, config: {damping: 14, stiffness: 110}});\n"
             "  return (\n"
             "    <Stage>\n"
             '      <Character src="assets/character.png" side="left" '
             "offsetX={(1 - enter) * -440} opacity={enter} "
             "scale={0.94 + enter * 0.06} rotate={(1 - enter) * -2} />\n"
-            f'      <Img src={{staticFile("{static_file}")}} '
-            "style={{position: 'absolute', left: 900, top: 140, width: 760, "
-            "height: 500, objectFit: 'cover', borderRadius: 18}} />\n"
-            '      <div style={{position: \'absolute\', left: 900, top: 680, width: 760, '
-            "color: '#23201b', fontSize: 48, opacity: enter, "
+            '      <SafeContent characterSide="left">\n'
+            f'        <Img src={{staticFile("{static_file}")}} '
+            "style={{position: 'absolute', left: 0, top: 0, width: 760, "
+            "height: 500, objectFit: 'cover', borderRadius: 18, "
+            "border: `3px solid ${t.line}`}} />\n"
+            '        <Headline size="lead" style={{position: \'absolute\', left: 0, '
+            "top: 540, width: 760, opacity: enter, "
             "transform: `translateY(${(1 - enter) * -120}px)`}}>\n"
-            '        牛顿让太阳光穿过三棱镜\n'
-            "      </div>\n"
+            '          牛顿让太阳光穿过三棱镜\n'
+            "        </Headline>\n"
+            "      </SafeContent>\n"
             "    </Stage>\n"
             "  );\n"
             "};\n"
