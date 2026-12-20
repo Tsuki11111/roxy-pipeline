@@ -59,6 +59,29 @@ class EpisodeUpdate(BaseModel):
     series_id: str | None
 
 
+class EpisodeBgmRead(BaseModel):
+    filename: str
+    path: str
+    mime: str
+    duration_ms: int
+    timeline_start_ms: int
+    source_in_ms: int
+    source_out_ms: int
+    volume: float
+
+
+class EpisodeBgmUploadRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    data_base64: str
+
+
+class EpisodeBgmUpdate(BaseModel):
+    timeline_start_ms: int = Field(ge=0)
+    source_in_ms: int = Field(ge=0)
+    source_out_ms: int = Field(ge=0)
+    volume: float = Field(default=0.3, ge=0.0, le=1.0)
+
+
 class EpisodeRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -80,6 +103,7 @@ class EpisodeRead(BaseModel):
     storyboard_meta: dict | None
     audio_path: str | None
     audio_meta: dict | None
+    bgm: EpisodeBgmRead | None = None
     output_meta: dict | None
     remotion_meta: dict | None = None
     render_progress: dict | None = None

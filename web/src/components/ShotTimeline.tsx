@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type {
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from "react";
 import { Button, Slider } from "antd";
 import {
   CaretRightOutlined,
@@ -11,12 +15,32 @@ import {
   ZoomInOutlined,
   ZoomOutOutlined,
 } from "@ant-design/icons";
-import type { Shot } from "../types";
+import { clampBgmWindow, MIN_BGM_CLIP_MS } from "../bgm";
+import type { BgmWindow } from "../bgm";
+import type { EpisodeBgm, Shot } from "../types";
+import BgmWaveform from "./BgmWaveform";
 
 const BASE_PX_PER_SECOND = 12;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
 const CLIP_ACCENT = "#8b7bff";
+
+export interface BgmPatch {
+  timeline_start_ms: number;
+  source_in_ms: number;
+  source_out_ms: number;
+}
+
+type BgmDragMode = "move" | "left" | "right";
+
+interface BgmDragState {
+  mode: BgmDragMode;
+  pointerId: number;
+  startX: number;
+  window: BgmWindow;
+  lastPatch: BgmPatch;
+  moved: boolean;
+}
 
 interface Props {
   shots: Shot[];
@@ -26,11 +50,18 @@ interface Props {
   isPlaying: boolean;
   hasVideo: boolean;
   fps: number;
+  bgm?: EpisodeBgm | null;
+  bgmSelected?: boolean;
+  bgmEditable?: boolean;
+  bgmAudioUrl?: string;
   onSelect: (shot: Shot) => void;
   onSeek: (ms: number) => void;
   onTogglePlay: () => void;
   onStep: (direction: -1 | 1) => void;
   onJump: (position: "start" | "end") => void;
+  onBgmSelect?: () => void;
+  onBgmUpdate?: (patch: BgmPatch, commit: boolean) => void;
+  footer?: ReactNode;
 }
 
 function pad2(value: number): string {
@@ -76,12 +107,21 @@ export default function ShotTimeline({
   onTogglePlay,
   onStep,
   onJump,
+  bgm = null,
+  bgmSelected = false,
+  bgmEditable = false,
+  bgmAudioUrl = "",
+  onBgmSelect,
+  onBgmUpdate,
+  footer,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const scrubbingRef = useRef(false);
+  const bgmDragRef = useRef<BgmDragState | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [zoom, setZoom] = useState(1);
+  const [bgmDragging, setBgmDragging] = useState(false);
 
   const totalMs = useMemo(
     () => shots.reduce((sum, shot) => sum + shot.duration_ms, 0),
@@ -100,6 +140,11 @@ export default function ShotTimeline({
     });
     return result;
   }, [shots]);
+
+  const bgmWindow = useMemo(
+    () => (bgm ? clampBgmWindow(bgm, totalMs) : null),
+    [bgm, totalMs],
+  );
 
   const ticks = useMemo(() => {
     if (totalSeconds <= 0) return [];
@@ -156,6 +201,111 @@ export default function ShotTimeline({
     scrubbingRef.current = false;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const applyBgmDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = bgmDragRef.current;
+    if (!drag || !bgm || !onBgmUpdate) return;
+    const deltaMs =
+      ((event.clientX - drag.startX) / Math.max(pxPerSecond, 0.001)) * 1000;
+    const initial = drag.window;
+    let patch: BgmPatch;
+    if (drag.mode === "move") {
+      const nextStart = Math.round(
+        Math.min(
+          Math.max(0, totalMs - initial.lengthMs),
+          Math.max(0, initial.startMs + deltaMs),
+        ),
+      );
+      patch = {
+        timeline_start_ms: nextStart,
+        source_in_ms: initial.sourceInMs,
+        source_out_ms: initial.sourceOutMs,
+      };
+    } else if (drag.mode === "left") {
+      const minDelta = -Math.min(initial.sourceInMs, initial.startMs);
+      const maxDelta = initial.lengthMs - MIN_BGM_CLIP_MS;
+      const delta = Math.min(maxDelta, Math.max(minDelta, deltaMs));
+      const shift = Math.min(maxDelta, Math.max(minDelta, Math.round(delta)));
+      patch = {
+        timeline_start_ms: initial.startMs + shift,
+        source_in_ms: initial.sourceInMs + shift,
+        source_out_ms: initial.sourceOutMs,
+      };
+    } else {
+      const maxOut = Math.min(
+        bgm.duration_ms,
+        initial.sourceInMs + (totalMs - initial.startMs),
+      );
+      const minOut = initial.sourceInMs + MIN_BGM_CLIP_MS;
+      const maxDelta = maxOut - initial.sourceOutMs;
+      const minDelta = minOut - initial.sourceOutMs;
+      const delta = Math.min(maxDelta, Math.max(minDelta, deltaMs));
+      const nextOut = Math.min(
+        maxOut,
+        Math.max(minOut, initial.sourceOutMs + Math.round(delta)),
+      );
+      patch = {
+        timeline_start_ms: initial.startMs,
+        source_in_ms: initial.sourceInMs,
+        source_out_ms: nextOut,
+      };
+    }
+    if (
+      patch.timeline_start_ms !== drag.lastPatch.timeline_start_ms ||
+      patch.source_in_ms !== drag.lastPatch.source_in_ms ||
+      patch.source_out_ms !== drag.lastPatch.source_out_ms
+    ) {
+      drag.moved = true;
+    }
+    drag.lastPatch = patch;
+    onBgmUpdate(patch, false);
+  };
+
+  const startBgmDrag = (
+    mode: BgmDragMode,
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    onBgmSelect?.();
+    if (!bgmEditable || !bgm || !bgmWindow || bgmWindow.lengthMs <= 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    bgmDragRef.current = {
+      mode,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      window: bgmWindow,
+      lastPatch: {
+        timeline_start_ms: bgmWindow.startMs,
+        source_in_ms: bgmWindow.sourceInMs,
+        source_out_ms: bgmWindow.sourceOutMs,
+      },
+      moved: false,
+    };
+    setBgmDragging(true);
+  };
+
+  const moveBgmDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = bgmDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    applyBgmDrag(event);
+  };
+
+  const endBgmDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = bgmDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.stopPropagation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    bgmDragRef.current = null;
+    setBgmDragging(false);
+    if (drag.moved) {
+      onBgmUpdate?.(drag.lastPatch, true);
     }
   };
 
@@ -285,6 +435,10 @@ export default function ShotTimeline({
             <span className="timeline-track-kind">A1</span>
             <span>台词</span>
           </div>
+          <div className="timeline-track-label bgm">
+            <span className="timeline-track-kind">A2</span>
+            <span>音乐</span>
+          </div>
         </div>
 
         <div className="timeline-viewport" ref={viewportRef}>
@@ -387,6 +541,82 @@ export default function ShotTimeline({
               })}
             </div>
 
+            <div className="timeline-track timeline-bgm-track">
+              {!bgm && (
+                <span className="timeline-bgm-empty">未添加背景音乐</span>
+              )}
+              {bgm && bgmWindow && bgmWindow.lengthMs > 0 && (() => {
+                const left = (bgmWindow.startMs / 1000) * pxPerSecond;
+                const width = Math.max(
+                  2,
+                  (bgmWindow.lengthMs / 1000) * pxPerSecond,
+                );
+                const densityClass =
+                  width < 32 ? "compact tiny" : width < 88 ? "compact" : "";
+                return (
+                  <div
+                    className={`timeline-bgm-clip ${densityClass} ${
+                      bgmSelected ? "selected" : ""
+                    } ${bgmEditable ? "editable" : ""} ${
+                      bgmDragging ? "dragging" : ""
+                    }`}
+                    style={{ left, width }}
+                    role="button"
+                    tabIndex={0}
+                    title={`${bgm.filename} · 视频 ${formatRulerTime(
+                      bgmWindow.startMs / 1000,
+                    )}–${formatRulerTime(
+                      (bgmWindow.startMs + bgmWindow.lengthMs) / 1000,
+                    )} · 原曲 ${formatRulerTime(
+                      bgmWindow.sourceInMs / 1000,
+                    )}–${formatRulerTime(
+                      bgmWindow.sourceOutMs / 1000,
+                    )}\n拖动片段移动位置，拖动左右边缘裁剪`}
+                    onPointerDown={(event) => {
+                      const target = event.target as HTMLElement;
+                      const handle = target.dataset.handle;
+                      const mode: BgmDragMode =
+                        handle === "left" || handle === "right"
+                          ? handle
+                          : "move";
+                      startBgmDrag(mode, event);
+                    }}
+                    onPointerMove={moveBgmDrag}
+                    onPointerUp={endBgmDrag}
+                    onPointerCancel={endBgmDrag}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {bgmAudioUrl && (
+                      <BgmWaveform
+                        url={bgmAudioUrl}
+                        durationMs={bgm.duration_ms}
+                        sourceInMs={bgmWindow.sourceInMs}
+                        sourceOutMs={bgmWindow.sourceOutMs}
+                      />
+                    )}
+                    <span className="timeline-bgm-label">
+                      <span className="timeline-bgm-name">{bgm.filename}</span>
+                      <span className="timeline-bgm-duration">
+                        {formatShotDuration(bgmWindow.lengthMs)}
+                      </span>
+                    </span>
+                    {bgmEditable && (
+                      <>
+                        <span
+                          className="timeline-bgm-handle left"
+                          data-handle="left"
+                        />
+                        <span
+                          className="timeline-bgm-handle right"
+                          data-handle="right"
+                        />
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
             <div
               className="timeline-playhead"
               style={{ left: (currentMs / 1000) * pxPerSecond }}
@@ -396,6 +626,7 @@ export default function ShotTimeline({
           </div>
         </div>
       </div>
+      {footer}
     </div>
   );
 }

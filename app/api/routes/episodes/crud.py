@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.series import cleanup_empty_series
 from app.db.session import get_session
+from app.media.bgm import delete_bgm_file
 from app.models.core import (
     Episode,
     EpisodeStatus,
@@ -108,6 +109,9 @@ async def delete_episode(
         )
 
     old_series_id = episode.series_id
+    stored_bgm = (
+        episode.bgm.get("path") if isinstance(episode.bgm, dict) else None
+    )
     for model in (
         LineAudio,
         OutboxEvent,
@@ -123,6 +127,7 @@ async def delete_episode(
     if old_series_id is not None:
         await cleanup_empty_series(session, old_series_id)
     await session.commit()
+    delete_bgm_file(stored_bgm)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

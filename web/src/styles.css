@@ -336,6 +336,7 @@ a {
   --timeline-ruler-height: 28px;
   --timeline-video-height: 78px;
   --timeline-audio-height: 48px;
+  --timeline-bgm-height: 52px;
   --timeline-border: rgba(255, 255, 255, 0.09);
   --timeline-bg: #16151f;
   --timeline-panel: #201f2e;
@@ -508,7 +509,16 @@ a {
 
 .timeline-track-label.audio {
   height: var(--timeline-audio-height);
+}
+
+.timeline-track-label.bgm {
+  height: var(--timeline-bgm-height);
   border-bottom: none;
+}
+
+.timeline-track-label.bgm .timeline-track-kind {
+  background: rgba(217, 160, 74, 0.2);
+  color: #f0c98c;
 }
 
 .timeline-track-kind {
@@ -612,8 +622,293 @@ a {
 
 .timeline-audio-track {
   height: var(--timeline-audio-height);
-  border-bottom: none;
   background: #15141f;
+}
+
+.timeline-bgm-track {
+  height: var(--timeline-bgm-height);
+  border-bottom: none;
+  background: #14131d;
+}
+
+.timeline-bgm-empty {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: rgba(230, 228, 240, 0.26);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.timeline-bgm-clip {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(224, 166, 80, 0.5);
+  border-radius: 0;
+  background: rgba(120, 86, 38, 0.32);
+  color: #f8ead0;
+  user-select: none;
+  touch-action: none;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.timeline-bgm-clip.editable {
+  cursor: grab;
+}
+
+.timeline-bgm-clip.editable.dragging {
+  cursor: grabbing;
+}
+
+.timeline-bgm-clip.editable:hover {
+  border-color: rgba(240, 201, 140, 0.85);
+  background: rgba(140, 99, 44, 0.42);
+}
+
+.timeline-bgm-clip.selected {
+  z-index: 2;
+  border-color: #fff;
+  background: rgba(160, 114, 52, 0.5);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.24), 0 6px 16px rgba(0, 0, 0, 0.32);
+}
+
+.timeline-bgm-clip:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.timeline-bgm-wave {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.timeline-bgm-wave rect {
+  fill: rgba(240, 201, 140, 0.5);
+}
+
+.timeline-bgm-wave.placeholder {
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(240, 201, 140, 0.22) 0 2px,
+    transparent 2px 5px
+  );
+  opacity: 0.7;
+}
+
+.timeline-bgm-label {
+  position: absolute;
+  top: 4px;
+  left: 11px;
+  right: 11px;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+  font-size: 11px;
+  line-height: 1.2;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.timeline-bgm-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.timeline-bgm-duration {
+  flex-shrink: 0;
+  color: rgba(248, 234, 208, 0.68);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 10px;
+}
+
+.timeline-bgm-clip.compact .timeline-bgm-duration {
+  display: none;
+}
+
+.timeline-bgm-clip.tiny .timeline-bgm-label {
+  display: none;
+}
+
+.timeline-bgm-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 9px;
+  background: rgba(255, 255, 255, 0.14);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.timeline-bgm-handle.left {
+  left: 0;
+}
+
+.timeline-bgm-handle.right {
+  right: 0;
+}
+
+.timeline-bgm-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 3px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: repeating-linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.6) 0 2px,
+    transparent 2px 4px
+  );
+}
+
+.timeline-bgm-handle:hover {
+  background: rgba(240, 201, 140, 0.42);
+}
+
+.timeline-bgm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-top: 1px solid var(--timeline-border);
+  background: var(--timeline-panel);
+  color: #e6e4f0;
+  font-size: 12px;
+}
+
+.timeline-bgm-bar .ant-btn {
+  border-radius: 0;
+}
+
+.timeline-bgm-bar .ant-btn-default {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: #2a2840;
+  color: #e6e4f0;
+}
+
+.timeline-bgm-bar .ant-btn-default:hover:not(:disabled) {
+  border-color: #8b7bff !important;
+  background: #32304a;
+  color: #fff !important;
+}
+
+.timeline-bgm-bar .ant-btn-default:disabled {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(230, 228, 240, 0.3);
+}
+
+.timeline-bgm-bar .ant-btn-dangerous {
+  border-color: rgba(255, 107, 122, 0.4);
+  background: rgba(255, 107, 122, 0.12);
+  color: #ffa3ad;
+}
+
+.timeline-bgm-bar .ant-btn-dangerous:hover:not(:disabled) {
+  border-color: #ff8b97 !important;
+  background: rgba(255, 107, 122, 0.22);
+  color: #ffd0d5 !important;
+}
+
+.timeline-bgm-bar .ant-btn-dangerous:disabled {
+  border-color: rgba(255, 107, 122, 0.14);
+  background: rgba(255, 107, 122, 0.04);
+  color: rgba(255, 163, 173, 0.3);
+}
+
+.timeline-bgm-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.timeline-bgm-bar-title {
+  color: #f0c98c;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.timeline-bgm-bar-name {
+  max-width: 300px;
+  overflow: hidden;
+  color: #fff;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.timeline-bgm-bar-meta {
+  color: rgba(230, 228, 240, 0.48);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+}
+
+.timeline-bgm-bar-hint {
+  color: rgba(230, 228, 240, 0.42);
+}
+
+.timeline-bgm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.timeline-bgm-upload {
+  display: inline-block;
+}
+
+.timeline-bgm-volume-label {
+  color: rgba(230, 228, 240, 0.56);
+  font-size: 11px;
+}
+
+.timeline-bgm-volume-slider.ant-slider {
+  width: 92px;
+  margin: 0 2px;
+}
+
+.timeline-bgm-bar .ant-slider-rail {
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.timeline-bgm-bar .ant-slider-track {
+  border-radius: 0;
+  background: #e0a04a;
+}
+
+.timeline-bgm-bar .ant-slider-handle::after {
+  border-radius: 0;
+  box-shadow: 0 0 0 2px #e0a04a;
+}
+
+.timeline-bgm-volume-value {
+  width: 34px;
+  color: rgba(230, 228, 240, 0.65);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  text-align: right;
 }
 
 .timeline-clip {

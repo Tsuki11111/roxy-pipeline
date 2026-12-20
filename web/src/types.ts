@@ -38,6 +38,17 @@ export interface RenderProgress {
   updated_at?: string | null;
 }
 
+export interface EpisodeBgm {
+  filename: string;
+  path: string;
+  mime: string;
+  duration_ms: number;
+  timeline_start_ms: number;
+  source_in_ms: number;
+  source_out_ms: number;
+  volume: number;
+}
+
 export interface Episode {
   id: string;
   series_id: string | null;
@@ -57,6 +68,7 @@ export interface Episode {
   storyboard_meta: Record<string, any> | null;
   audio_path: string | null;
   audio_meta: Record<string, any> | null;
+  bgm: EpisodeBgm | null;
   output_meta: Record<string, any> | null;
   remotion_meta: Record<string, any> | null;
   render_progress?: RenderProgress | null;

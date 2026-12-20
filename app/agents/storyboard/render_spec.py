@@ -7,7 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.assets.registry import resolve_background, resolve_floor
 from app.models.core import Episode, Series, ShotLine
-from app.render.models import EpisodeSpec, RemotionRenderSpec, RemotionShotSpec
+from app.render.models import (
+    BgmSpec,
+    EpisodeSpec,
+    RemotionRenderSpec,
+    RemotionShotSpec,
+)
 from app.agents.storyboard.loaders import load_script_lines, load_shots
 from app.agents.storyboard.spec_builder import build_episode_spec
 from app.agents.remotion.styles import shot_style_map
@@ -69,6 +74,15 @@ async def build_episode_render_spec(
                     image_digest=meta.get("image_digest"),
                     shots=mapped,
                 )
+    bgm = None
+    if isinstance(episode.bgm, dict) and episode.bgm.get("path"):
+        bgm = BgmSpec(
+            path=str(episode.bgm["path"]),
+            timeline_start_ms=int(episode.bgm.get("timeline_start_ms", 0)),
+            source_in_ms=int(episode.bgm.get("source_in_ms", 0)),
+            source_out_ms=int(episode.bgm.get("source_out_ms", 0)),
+            volume=float(episode.bgm.get("volume", 0.3)),
+        )
     spec = build_episode_spec(
         episode,
         series,
@@ -81,5 +95,6 @@ async def build_episode_render_spec(
         char_timings_by_line=char_timings_by_line,
         renderer=renderer,
         remotion=remotion,
+        bgm=bgm,
     )
     return spec

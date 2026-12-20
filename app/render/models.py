@@ -91,6 +91,20 @@ class RemotionRenderSpec(BaseModel):
     shots: dict[str, RemotionShotSpec] = Field(default_factory=dict)
 
 
+class BgmSpec(BaseModel):
+    path: str
+    timeline_start_ms: int = Field(ge=0)
+    source_in_ms: int = Field(ge=0)
+    source_out_ms: int = Field(gt=0)
+    volume: float = Field(default=0.3, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def check_window(self) -> "BgmSpec":
+        if self.source_out_ms <= self.source_in_ms:
+            raise ValueError("bgm source_out_ms must be greater than source_in_ms")
+        return self
+
+
 class EpisodeSpec(BaseModel):
     title: str
     fps: int = Field(default=25, ge=1, le=60)
@@ -103,6 +117,7 @@ class EpisodeSpec(BaseModel):
     background: str
     floor: str
     watermark: str = "Roxy Pipeline · DEMO"
+    bgm: BgmSpec | None = None
     shots: list[ShotSpec] = Field(min_length=1)
 
     @field_validator("section_labels")

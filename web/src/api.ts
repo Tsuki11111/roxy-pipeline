@@ -6,6 +6,7 @@ import type {
   Episode,
   EpisodeActionAccepted,
   EpisodeAudioRead,
+  EpisodeBgm,
   EpisodeCacheMetrics,
   EpisodeStyleState,
   ModelConfig,
@@ -206,6 +207,31 @@ export const api = {
     request<StoryboardRead>(`/api/v1/episodes/${id}/storyboard`),
   getAudio: (id: string) =>
     request<EpisodeAudioRead>(`/api/v1/episodes/${id}/audio`),
+  uploadBgm: (
+    episodeId: string,
+    payload: { filename: string; data_base64: string },
+  ) =>
+    request<EpisodeBgm>(`/api/v1/episodes/${episodeId}/bgm`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateBgm: (
+    episodeId: string,
+    payload: {
+      timeline_start_ms: number;
+      source_in_ms: number;
+      source_out_ms: number;
+      volume: number;
+    },
+  ) =>
+    request<EpisodeBgm>(`/api/v1/episodes/${episodeId}/bgm`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteBgm: (episodeId: string) =>
+    request<null>(`/api/v1/episodes/${episodeId}/bgm`, { method: "DELETE" }),
+  bgmAudioUrl: (episodeId: string, key = "") =>
+    `${BASE}/api/v1/episodes/${episodeId}/bgm/audio?v=${encodeURIComponent(key)}`,
   getPackage: async (id: string) => {
     try {
       return await request<Record<string, any>>(

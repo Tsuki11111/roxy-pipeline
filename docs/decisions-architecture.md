@@ -552,3 +552,41 @@ P1/P2 落地后，自动生成的视频与手工版相比仍有明显差距：�
 - 单镜头生成耗时成为瓶颈：评估并行探针容器或仅对重试镜头复用已通过结果。
 - 模板组件/字号体系变更：同步更新静态检查白名单、Skill、8 份黄金示例并用沙箱重新验证。
 
+
+---
+
+## ADR-016：剪辑页背景音乐（BGM）——episode 内嵌配置、轨道裁剪与拼接期混音
+
+### 背景
+
+用户要求在剪辑页面为成片添加背景音乐，支持多种音频格式，并能在视频时间线轨道内裁剪。项目约束：本地单机极简模式、ffmpeg 已是唯一媒体处理工具、时间线工具型 UI 使用直角、渲染缓存不能因 BGM 改动而全部失效、不得引入付费云 TTS/外部音乐服务。需要决定 BGM 存哪里、裁剪状态怎么表达、何时混音、如何与预览同步。
+
+### 决策
+
+1. **配置随 episode 存 JSON**：`episode.bgm`（迁移 `k6f7a8b9c0d1`）保存 `filename/path/mime/duration_ms/timeline_start_ms/source_in_ms/source_out_ms/volume`，每期 1 首；不新建独立表或资产库类型，文件托管在 `data/assets/bgm/<episode_id>/`，删除/更换/删除期次时清理托管文件（只删 `bgm_root` 内）。
+2. **上传即规范化**：支持 mp3/wav/m4a/aac/ogg/oga/opus/flac/wma/aif/aiff/webm，用 ffmpeg 解码探测时长并校验可解码、上限 50MB、裁剪后至少 300ms；浏览器不能直接播放的 `.aac/.wma/.aif/.aiff` 上传时转 `.m4a`（AAC 192k + faststart），保留原文件名。
+3. **时间线窗口模型**：`timeline_start_ms` 是 BGM 在成片时间线的起点，`source_in_ms..source_out_ms` 是音乐内部的裁剪区间；有效区间必须在音乐长度与视频总时长内且 ≥300ms，后端 422 校验、前端拖拽时同样钳制。前端 A2 轨道支持整体拖动、左手柄（同时平移起点与 `source_in`）、右手柄（改 `source_out`）；未真正拖动不提交。
+4. **渲染期混音而非预处理文件**：BGM 参数进入 `EpisodeSpec.bgm` 并参与 `spec_hash`（重渲染生成新 NodeRun），但不进镜头 `shot_render_hash`，镜头缓存全部复用；`concat_and_mux` 在拼接阶段用 ffmpeg `filter_complex` 裁切 → 48kHz 立体声统一 → 音量 → 淡入淡出 → `adelay` → 与配音 `amix` → `alimiter=0.98`。无配音时用 `anullsrc` 占位。
+5. **预览与成片区分**：编辑器用隐藏 `<audio>` 与成片视频同步，按 `timeline_start + (t - source_in)` 对齐并校正漂移；若当前 `render_spec.bgm` 与 `episode.bgm` 完全一致且成片 READY/PUBLISHED，视为已混入成片，预览不再叠加，避免双份 BGM。
+
+### 理由
+
+- BGM 是期次级可选属性且只有一首，放 episode JSON 比独立表/资产类型更简单，与 `style_ids`/`group_styles` 的轻量配置风格一致。
+- 上传时转码保证浏览器都能预览/解码波形，同时保留原始格式文件（浏览器支持的）避免二次有损转码。
+- 用「时间线起点 + 音乐内区间」表达裁剪可同时支持从音乐中间截取和放到视频任意位置，且两个维度独立、适合拖拽。
+- 混音放在 ffmpeg 拼接阶段：不改动 TTS 产物与原有音频流水线，镜头级缓存不受影响，且天然获得淡入淡出/限幅；BGM 改动重渲染成本仅是拼接混音（秒级）而非重渲全部镜头。
+- 预览叠加使用 `<audio>` 而非预混音频文件：无需额外混音任务，参数改动即时可听，并通过 baked 判断避免重复播放。
+
+### 代价与风险
+
+- 不做人声自动 ducking：用户需手动把音量调到合适值；后续若需要可增加按 `audio_meta` 人声段做 sidechain 压缩的选项，但会增加复杂度和渲染时间。
+- 每期仅 1 首 BGM，不支持多段/音乐歌单；需要多段 BGM 时需把 `episode.bgm` 升级为数组并迁移。
+- 预览同步依赖浏览器 `<audio>` 与 `<video>` 各自时钟，seek/暂停时可能短暂不同步，当前用 0.22s 漂移校正缓解；baked 判断按字段完全相等，若手工改过 `render_spec` 可能出现显示「预览叠加」但仍能重渲染修正。
+- `.aac/.wma/.aif` 等转码会改变编码与轻微时长（ADTS 帧填充，实测约 0.1–0.2s 偏移），`duration_ms` 以转码后文件探测为准。
+- BGM 文件体积计入本地磁盘；50MB 上限与 gitignore 保证不进入仓库，但公开分享前仍需确认音乐授权。
+
+### 重新评估触发条件
+
+- 需要每期多首 BGM / 分段配乐：改为数组模型并补迁移与轨道多片段渲染。
+- 需要自动压低人声/闪避：引入 sidechaincompress，并评估对混音流程与测试的影响。
+- 需要跨期复用 BGM 资产库：把 BGM 纳入 `asset` 表（`reuse_key`）并在上传时去重。

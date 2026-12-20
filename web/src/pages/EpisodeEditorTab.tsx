@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   App,
@@ -11,6 +11,7 @@ import {
   Modal,
   Progress,
   Select,
+  Slider,
   Space,
   Table,
   Tag,
@@ -18,6 +19,8 @@ import {
   Upload,
 } from "antd";
 import {
+  CustomerServiceOutlined,
+  DeleteOutlined,
   PictureOutlined,
   ReloadOutlined,
   RobotOutlined,
@@ -26,10 +29,13 @@ import {
   UploadOutlined,
 } from "@ant-design/icons";
 import { api } from "../api";
+import { clampBgmWindow } from "../bgm";
 import ShotTimeline from "../components/ShotTimeline";
+import type { BgmPatch } from "../components/ShotTimeline";
 import type {
   Asset,
   Episode,
+  EpisodeBgm,
   RemotionEpisode,
   ScriptRead,
   Shot,
@@ -57,6 +63,23 @@ const OVERLAY_SIZES = [
   { value: "1920x1080", label: "横图 1920×1080" },
 ];
 const EDITABLE_STATUSES = ["READY", "PUBLISHED"];
+const BGM_ACCEPT =
+  ".mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.wma,.aif,.aiff,.webm,audio/*";
+const BGM_SUFFIXES = [
+  ".mp3",
+  ".wav",
+  ".m4a",
+  ".aac",
+  ".ogg",
+  ".oga",
+  ".opus",
+  ".flac",
+  ".wma",
+  ".aif",
+  ".aiff",
+  ".webm",
+];
+const BGM_MAX_BYTES = 50 * 1024 * 1024;
 const REMOTION_PHASE_LABELS: Record<string, string> = {
   generating: "生成镜头代码",
   writing: "写入结果",
@@ -107,6 +130,15 @@ export default function EpisodeEditorTab({
   const [codeModal, setCodeModal] = useState<{ title: string; code: string } | null>(
     null,
   );
+  const [bgm, setBgm] = useState<EpisodeBgm | null>(episode.bgm ?? null);
+  const [bgmSelected, setBgmSelected] = useState(false);
+  const [bgmBusy, setBgmBusy] = useState(false);
+  const [bgmSaving, setBgmSaving] = useState(false);
+  const bgmRef = useRef<EpisodeBgm | null>(episode.bgm ?? null);
+  const bgmAudioRef = useRef<HTMLAudioElement>(null);
+  const bgmSaveSeq = useRef(0);
+  const playheadRef = useRef(0);
+  playheadRef.current = playheadMs;
   const overlayImage = Form.useWatch("overlay_image", form) as string | undefined;
   const characterImage = Form.useWatch("character_image", form) as
     | string
@@ -167,6 +199,71 @@ export default function EpisodeEditorTab({
   );
   const fps =
     Number((episode.render_spec as Record<string, unknown> | null)?.fps) || 25;
+  const bgmWindow = useMemo(
+    () => (bgm ? clampBgmWindow(bgm, totalTimelineMs) : null),
+    [bgm, totalTimelineMs],
+  );
+  const bgmWindowRef = useRef(bgmWindow);
+  bgmWindowRef.current = bgmWindow;
+  const specBgm = (episode.render_spec as Record<string, any> | null)?.bgm;
+  const bgmBaked = Boolean(
+    bgm &&
+      bgmWindow &&
+      bgmWindow.lengthMs > 0 &&
+      EDITABLE_STATUSES.includes(episode.status) &&
+      episode.output_path &&
+      specBgm &&
+      specBgm.path === bgm.path &&
+      Number(specBgm.timeline_start_ms) === bgm.timeline_start_ms &&
+      Number(specBgm.source_in_ms) === bgm.source_in_ms &&
+      Number(specBgm.source_out_ms) === bgm.source_out_ms &&
+      Math.abs(Number(specBgm.volume) - bgm.volume) < 0.0001,
+  );
+  const bgmBakedRef = useRef(bgmBaked);
+  bgmBakedRef.current = bgmBaked;
+
+  const syncBgmPreview = useCallback((ms: number, playing: boolean) => {
+    const audio = bgmAudioRef.current;
+    const current = bgmRef.current;
+    const win = bgmWindowRef.current;
+    if (!audio || !current || !win || win.lengthMs <= 0 || bgmBakedRef.current) {
+      if (audio && !audio.paused) audio.pause();
+      return;
+    }
+    const clipEnd = win.startMs + win.lengthMs;
+    const inside = ms >= win.startMs && ms < clipEnd;
+    audio.volume = Math.min(1, Math.max(0, current.volume));
+    if (!inside) {
+      if (!audio.paused) audio.pause();
+      return;
+    }
+    const targetSec = (win.sourceInMs + (ms - win.startMs)) / 1000;
+    if (!playing) {
+      if (!audio.paused) audio.pause();
+      try {
+        if (Math.abs(audio.currentTime - targetSec) > 0.05) {
+          audio.currentTime = targetSec;
+        }
+      } catch {
+        // 音频元数据尚未就绪时忽略，下一次播放会重新对齐
+      }
+      return;
+    }
+    if (audio.paused) {
+      try {
+        audio.currentTime = targetSec;
+      } catch {
+        // 忽略尚未就绪的 seek
+      }
+      void audio.play().catch(() => undefined);
+    } else if (Math.abs(audio.currentTime - targetSec) > 0.22) {
+      try {
+        audio.currentTime = targetSec;
+      } catch {
+        // 忽略尚未就绪的 seek
+      }
+    }
+  }, []);
   const narrationByShotId = useMemo(() => {
     const texts = new Map((script?.lines ?? []).map((line) => [line.id, line.text]));
     const result: Record<string, string> = {};
@@ -222,6 +319,24 @@ export default function EpisodeEditorTab({
   }, [episode.id, refreshKey, episode.status === "READY" ? episode.version : 0]);
 
   useEffect(() => {
+    const next = episode.bgm ?? null;
+    bgmRef.current = next;
+    setBgm(next);
+    if (!next) setBgmSelected(false);
+  }, [episode.id, refreshKey]);
+
+  useEffect(() => {
+    bgmSaveSeq.current += 1;
+    setBgmSelected(false);
+    setBgmSaving(false);
+    setBgmBusy(false);
+  }, [episode.id]);
+
+  useEffect(() => {
+    syncBgmPreview(playheadRef.current, isPlaying);
+  }, [bgm, bgmBaked, isPlaying, totalTimelineMs, syncBgmPreview]);
+
+  useEffect(() => {
     if (!remotion?.meta || remotion.meta.status !== "generating") return;
     const timer = window.setInterval(async () => {
       try {
@@ -241,7 +356,8 @@ export default function EpisodeEditorTab({
   useEffect(() => {
     setPlayheadMs(0);
     setIsPlaying(false);
-  }, [episode.output_path, episode.version]);
+    syncBgmPreview(0, false);
+  }, [episode.output_path, episode.version, syncBgmPreview]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -251,13 +367,18 @@ export default function EpisodeEditorTab({
       if (timestamp - last >= 66) {
         last = timestamp;
         const video = videoRef.current;
-        if (video) setPlayheadMs(video.currentTime * 1000);
+        if (video) {
+          const ms = video.currentTime * 1000;
+          playheadRef.current = ms;
+          setPlayheadMs(ms);
+          syncBgmPreview(ms, true);
+        }
       }
       frame = window.requestAnimationFrame(tick);
     };
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
-  }, [isPlaying]);
+  }, [isPlaying, syncBgmPreview]);
 
   useEffect(() => {
     if (!selected) return;
@@ -358,6 +479,150 @@ export default function EpisodeEditorTab({
     reader.readAsDataURL(file);
   };
 
+  const bgmPayloadFrom = (candidate: EpisodeBgm) => {
+    const win = clampBgmWindow(candidate, totalTimelineMs);
+    return {
+      timeline_start_ms: win.startMs,
+      source_in_ms: win.sourceInMs,
+      source_out_ms: win.sourceOutMs,
+      volume: Math.min(1, Math.max(0, candidate.volume)),
+    };
+  };
+
+  const persistBgm = (candidate: EpisodeBgm) => {
+    if (totalTimelineMs <= 0) return;
+    const payload = bgmPayloadFrom(candidate);
+    const optimistic = { ...candidate, ...payload };
+    bgmRef.current = optimistic;
+    setBgm(optimistic);
+    const seq = ++bgmSaveSeq.current;
+    setBgmSaving(true);
+    api
+      .updateBgm(episode.id, payload)
+      .then((saved) => {
+        if (seq !== bgmSaveSeq.current) return;
+        if (bgmRef.current?.path === saved.path) {
+          bgmRef.current = saved;
+          setBgm(saved);
+        }
+      })
+      .catch((error) => {
+        if (seq !== bgmSaveSeq.current) return;
+        message.error(String(error));
+        onChanged();
+      })
+      .finally(() => {
+        if (seq === bgmSaveSeq.current) setBgmSaving(false);
+      });
+  };
+
+  const handleBgmUpdate = (patch: BgmPatch, commit: boolean) => {
+    const current = bgmRef.current;
+    if (!current) return;
+    const next = { ...current, ...patch };
+    bgmRef.current = next;
+    setBgm(next);
+    if (commit) persistBgm(next);
+  };
+
+  const handleBgmVolume = (percent: number, commit: boolean) => {
+    const current = bgmRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      volume: Math.min(1, Math.max(0, percent / 100)),
+    };
+    bgmRef.current = next;
+    setBgm(next);
+    if (commit) persistBgm(next);
+  };
+
+  const uploadBgm = (file: File) => {
+    const filename = file.name || "background-music";
+    const suffix = filename.includes(".")
+      ? filename.slice(filename.lastIndexOf(".")).toLowerCase()
+      : "";
+    if (!BGM_SUFFIXES.includes(suffix)) {
+      message.error(
+        "不支持的音频格式，支持 MP3 / WAV / M4A / AAC / OGG / FLAC / WMA 等",
+      );
+      return;
+    }
+    if (file.size > BGM_MAX_BYTES) {
+      message.error("音频文件不能超过 50MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      setBgmBusy(true);
+      try {
+        const data = String(reader.result ?? "").replace(
+          /^data:[^;]+;base64,/,
+          "",
+        );
+        const saved = await api.uploadBgm(episode.id, {
+          filename,
+          data_base64: data,
+        });
+        bgmSaveSeq.current += 1;
+        bgmRef.current = saved;
+        setBgm(saved);
+        setBgmSelected(true);
+        setBgmSaving(false);
+        message.success("背景音乐已添加，可在时间线上拖动裁剪");
+        onChanged();
+      } catch (error) {
+        message.error(String(error));
+      } finally {
+        setBgmBusy(false);
+      }
+    };
+    reader.onerror = () => message.error("读取音频文件失败");
+    reader.readAsDataURL(file);
+  };
+
+  const removeBgm = () => {
+    if (!bgm) return;
+    modal.confirm({
+      title: "移除背景音乐？",
+      content: "移除后需要重渲染成片才会更新。",
+      okText: "移除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        setBgmBusy(true);
+        try {
+          await api.deleteBgm(episode.id);
+          bgmSaveSeq.current += 1;
+          bgmRef.current = null;
+          setBgm(null);
+          setBgmSelected(false);
+          setBgmSaving(false);
+          message.success("背景音乐已移除");
+          onChanged();
+        } catch (error) {
+          message.error(String(error));
+        } finally {
+          setBgmBusy(false);
+        }
+      },
+    });
+  };
+
+  const rerenderWithBgm = async () => {
+    if (!bgm) return;
+    setWaiting(true);
+    setSawRendering(false);
+    try {
+      await api.rerender(episode.id);
+      message.success("已提交重渲染，成片会按当前背景音乐裁剪与音量混音");
+      onChanged();
+    } catch (error) {
+      setWaiting(false);
+      message.error(String(error));
+    }
+  };
+
   const openAi = () => {
     setAiOpen(true);
     setAiDescription("");
@@ -419,22 +684,30 @@ export default function EpisodeEditorTab({
 
   const seekToMs = (ms: number) => {
     const clamped = Math.max(0, Math.min(totalTimelineMs, ms));
+    playheadRef.current = clamped;
     setPlayheadMs(clamped);
     const video = videoRef.current;
-    if (!video) return;
+    if (!video) {
+      syncBgmPreview(clamped, false);
+      return;
+    }
     const targetSeconds = clamped / 1000;
     const maxSeconds =
       Number.isFinite(video.duration) && video.duration > 0
         ? Math.max(0, video.duration - 0.05)
         : targetSeconds;
-    video.currentTime = Math.min(targetSeconds, maxSeconds);
+    const nextSeconds = Math.min(targetSeconds, maxSeconds);
+    video.currentTime = nextSeconds;
+    syncBgmPreview(nextSeconds * 1000, !video.paused);
   };
 
   const seekToShot = (shot: Shot) => {
     const start = starts[shot.id] ?? 0;
     const video = videoRef.current;
     if (!video) {
+      playheadRef.current = start;
       setPlayheadMs(start);
+      syncBgmPreview(start, false);
       return;
     }
     const target = start / 1000 + 0.05;
@@ -444,7 +717,9 @@ export default function EpisodeEditorTab({
         : target;
     const next = Math.min(target, maxSeconds);
     video.currentTime = next;
+    playheadRef.current = next * 1000;
     setPlayheadMs(next * 1000);
+    syncBgmPreview(next * 1000, !video.paused);
   };
 
   const togglePlayback = () => {
@@ -477,6 +752,7 @@ export default function EpisodeEditorTab({
   };
 
   const selectShot = (shot: Shot) => {
+    setBgmSelected(false);
     if (shot.id === selectedId) {
       seekToShot(shot);
       return;
@@ -669,18 +945,41 @@ export default function EpisodeEditorTab({
             src={api.videoUrl(episode.id, episode.version)}
             controls
             style={{ width: "100%", maxHeight: 560, background: "#111", borderRadius: 8 }}
-            onTimeUpdate={(event) =>
-              setPlayheadMs(event.currentTarget.currentTime * 1000)
-            }
-            onSeeked={(event) =>
-              setPlayheadMs(event.currentTarget.currentTime * 1000)
-            }
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => setIsPlaying(false)}
+            onTimeUpdate={(event) => {
+              const ms = event.currentTarget.currentTime * 1000;
+              playheadRef.current = ms;
+              setPlayheadMs(ms);
+            }}
+            onSeeked={(event) => {
+              const ms = event.currentTarget.currentTime * 1000;
+              playheadRef.current = ms;
+              setPlayheadMs(ms);
+              syncBgmPreview(ms, !event.currentTarget.paused);
+            }}
+            onPlay={(event) => {
+              setIsPlaying(true);
+              syncBgmPreview(event.currentTarget.currentTime * 1000, true);
+            }}
+            onPause={(event) => {
+              setIsPlaying(false);
+              syncBgmPreview(event.currentTarget.currentTime * 1000, false);
+            }}
+            onEnded={() => {
+              setIsPlaying(false);
+              syncBgmPreview(totalTimelineMs, false);
+            }}
           />
         ) : (
           <Empty description="还没有成片，完成一次渲染后才能预览" />
+        )}
+        {bgm && (
+          <audio
+            key={bgm.path}
+            ref={bgmAudioRef}
+            src={api.bgmAudioUrl(episode.id, bgm.path)}
+            preload="auto"
+            style={{ display: "none" }}
+          />
         )}
       </Card>
 
@@ -701,11 +1000,130 @@ export default function EpisodeEditorTab({
           isPlaying={isPlaying}
           hasVideo={Boolean(episode.output_path)}
           fps={fps}
+          bgm={bgm}
+          bgmSelected={bgmSelected}
+          bgmEditable={canEdit && !waiting && !bgmBusy}
+          bgmAudioUrl={bgm ? api.bgmAudioUrl(episode.id, bgm.path) : ""}
           onSelect={selectShot}
           onSeek={seekToMs}
           onTogglePlay={togglePlayback}
           onStep={stepShot}
           onJump={jumpTimeline}
+          onBgmSelect={() => setBgmSelected(true)}
+          onBgmUpdate={handleBgmUpdate}
+          footer={
+            <div className="timeline-bgm-bar">
+              <div className="timeline-bgm-info">
+                <span className="timeline-bgm-bar-title">背景音乐</span>
+                {bgm && bgmWindow && bgmWindow.lengthMs > 0 ? (
+                  <>
+                    <span
+                      className="timeline-bgm-bar-name"
+                      title={bgm.filename}
+                    >
+                      {bgm.filename}
+                    </span>
+                    <span className="timeline-bgm-bar-meta">
+                      裁剪 {(bgmWindow.lengthMs / 1000).toFixed(1)}s · 原曲{" "}
+                      {(bgmWindow.sourceInMs / 1000).toFixed(1)}–
+                      {(bgmWindow.sourceOutMs / 1000).toFixed(1)}s /{" "}
+                      {(bgm.duration_ms / 1000).toFixed(1)}s
+                    </span>
+                    <span className="timeline-bgm-bar-meta">
+                      {bgmBaked
+                        ? "已混入成片"
+                        : "预览叠加 · 重渲染后写入成片"}
+                    </span>
+                  </>
+                ) : (
+                  <span className="timeline-bgm-bar-hint">
+                    未添加 · 支持 MP3 / WAV / M4A / AAC / OGG / FLAC / WMA
+                    等，添加后可拖动边缘裁剪
+                  </span>
+                )}
+              </div>
+              <div className="timeline-bgm-actions">
+                {bgm && (
+                  <>
+                    <span className="timeline-bgm-volume-label">音量</span>
+                    <Slider
+                      className="timeline-bgm-volume-slider"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={Math.round(bgm.volume * 100)}
+                      disabled={!canEdit || waiting || bgmBusy}
+                      onChange={(value) =>
+                        handleBgmVolume(
+                          Array.isArray(value) ? value[0] : value,
+                          false,
+                        )
+                      }
+                      onChangeComplete={(value) =>
+                        handleBgmVolume(
+                          Array.isArray(value) ? value[0] : value,
+                          true,
+                        )
+                      }
+                      tooltip={{ formatter: (value) => `${value ?? 0}%` }}
+                    />
+                    <span className="timeline-bgm-volume-value">
+                      {Math.round(bgm.volume * 100)}%
+                    </span>
+                  </>
+                )}
+                <Upload
+                  className="timeline-bgm-upload"
+                  accept={BGM_ACCEPT}
+                  showUploadList={false}
+                  disabled={!canEdit || waiting || bgmBusy}
+                  beforeUpload={(file) => {
+                    uploadBgm(file as File);
+                    return false;
+                  }}
+                >
+                  <Button
+                    size="small"
+                    icon={<CustomerServiceOutlined />}
+                    loading={bgmBusy}
+                    disabled={!canEdit || waiting}
+                  >
+                    {bgm ? "更换音乐" : "添加背景音乐"}
+                  </Button>
+                </Upload>
+                {bgm && (
+                  <>
+                    <Button
+                      size="small"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={removeBgm}
+                      disabled={!canEdit || waiting || bgmBusy}
+                    >
+                      移除
+                    </Button>
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<ThunderboltOutlined />}
+                      onClick={rerenderWithBgm}
+                      loading={waiting}
+                      disabled={
+                        !canEdit ||
+                        waiting ||
+                        bgmBusy ||
+                        bgmSaving ||
+                        !remotion?.meta?.enabled ||
+                        remotion?.meta?.status === "generating"
+                      }
+                    >
+                      {bgmBaked ? "重渲染成片" : "应用并重渲染"}
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          }
         />
       </Card>
 

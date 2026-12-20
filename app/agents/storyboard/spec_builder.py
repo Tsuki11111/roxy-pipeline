@@ -9,6 +9,7 @@ from app.agents.script.utils import section_labels_for
 from app.core.speech import estimate_text_ms
 from app.models.core import Episode, ScriptLine, Series, Shot, ShotLine
 from app.render.models import (
+    BgmSpec,
     CardSpec,
     CharacterSpec,
     CharTiming,
@@ -65,6 +66,7 @@ def build_episode_spec(
     char_timings_by_line: dict[str, list[dict]] | None = None,
     renderer: str = "remotion",
     remotion: RemotionRenderSpec | None = None,
+    bgm: BgmSpec | None = None,
 ) -> EpisodeSpec:
     background = background or BACKGROUNDS["paper"]
     floor = floor or DEFAULT_FLOOR
@@ -231,5 +233,6 @@ def build_episode_spec(
         background=background,
         floor=floor,
         watermark=(series.watermark or "") if series is not None else "",
+        bgm=bgm,
         shots=spec_shots,
     )

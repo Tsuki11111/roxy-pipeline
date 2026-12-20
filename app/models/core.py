@@ -126,6 +126,8 @@ class Episode(Base):
     # M4: assembled voice track and sentence-level alignment.
     audio_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     audio_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # 背景音乐：文件路径、原曲时长、时间线位置与裁剪区间。
+    bgm: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # M5.2: final local output location and metadata.
     output_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Remotion: generated per-shot code, workdir and renderer state.

@@ -21,7 +21,7 @@ from app.render.progress import (
 )
 from app.render.remotion import render_shot_remotion
 from app.render.encode import concat_and_mux, get_ffmpeg
-from app.render.models import EpisodeSpec
+from app.render.models import BgmSpec, EpisodeSpec
 from app.render.timeline import build_timeline
 from app.storage.output import export_episode_video
 from app.workflow.celery_app import celery_app
@@ -176,6 +176,7 @@ def render_episode_task(
         total_ms=timeline.total_ms,
         out_path=str(out_dir / "episode.mp4"),
         audio_path=audio_path,
+        bgm=episode_spec.bgm.model_dump() if episode_spec.bgm else None,
     )
     chord(header)(body)
     logger.info(
@@ -297,6 +298,7 @@ def render_concat_task(
     total_ms: int,
     out_path: str,
     audio_path: str | None = None,
+    bgm: dict | None = None,
 ):
     try:
         _assert_not_cancelled(episode_id)
@@ -314,6 +316,7 @@ def render_concat_task(
             Path(out_path),
             total_ms,
             Path(audio_path) if audio_path else None,
+            bgm=BgmSpec.model_validate(bgm) if bgm else None,
         )
         run_async(set_render_phase(episode_id, "exporting"))
         mark_success(episode_id, node_run_id, out_path)
