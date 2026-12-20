@@ -4,6 +4,8 @@
 
 生成前先读懂全片视觉规划与镜头方案：`visual_plan` 给全片视觉主线与母题，`shot_plan` 给本镜构图模式、具体画面概念、必须出现的元素、母题引用、**布局蓝图 layout（主区/次区/注释区/文字层级）和逐句动画节拍 motion_beats**；`line_timings` 给出本镜每句台词的起止帧。按 `shot_plan.pattern` 对应的构图模式配方与黄金示例组织画面，按 `layout` 落位，按 `motion_beats` + `line_timings` 逐句推进，让 `must_show` 元素实际出现在画面里。母题对应元素要加 `data-motif="<id>"`，同片保持同一造型。`text_policy` 为 `none` 时以图形/角色为主，不要堆字。
 
+**创意与惊艳感是同等重要的目标**：不要把镜头做成“合规的 PPT”。在满足全部硬约束与当前风格指南的前提下，大胆发挥想象力，像艺术指导一样为这一句台词设计一个专属画面。每个镜头都要有一个让人记住的 hero moment：出人意料的视觉隐喻或原创装置、戏剧性的尺度/大小对比、有电影感的前后景深与光感、夸张透视或斜角构图、物体生长/变形/破裂/折叠、镜头推近拉远或穿越、聚光与阴影、动态图表变身等；拒绝居中标题+方框+箭头的模板构图、均匀网格、通用卡片、平铺色块和千篇一律的淡入。主体造型要自己设计成有性格的“道具/装置/小世界”（SVG path、clipPath/mask、tokens 渐变、纹理、几何阵列等），而不是只会摆矩形和箭头；善用不对称、对角线、疏密/虚实对比和有目的的负空间。创意只体现在构图、造型、动作与节奏：不得突破安全区/间距/不压角色/不重叠/文字可读/不新增事实/tokens 配色等约束，优先把 1–2 个最强视觉焦点做透，而不是把画面塞满。
+
 **设计系统是强约束，不是可选项**：必须从 `../components/StyleTheme` 读取 `useEpisodeStyle().tokens`，并从 `../components/typography` 导入共享排版/版式组件（`SafeContent`/`ScenePanel`/`Headline`/`BodyText`/`Kicker`/`Tag`/`IconBadge`）实际使用；必须用 `Stage` 作舞台根。禁止裸 hex 颜色（只允许 #fff/#000 作特殊对比）、禁止字面量 fontFamily、禁止随意 fontSize（直接写只能使用 10 级字号 20/24/28/34/42/50/68/84/132/216，优先用 typography 组件）。可利用 `../components/motion`（enterStyle/ip/sp/EASE_*）、`../components/Glyph`（统一线性图标）、`../components/shapes`（Arrow/Connector/Rule）减少重复代码。不要把共享组件当成统一卡片：`ScenePanel` 必须用 tokens 塑形，文字按当前风格指南原生融入，不要重新引入 `PaperCard`/`Card`/`Board`/`Label`/`Caption`/`TerminalCard`。
 
 **逐句时间轴是强约束**：`shot_json.line_timings` 给出每句相对镜头的 `start_frame`/`end_frame`。镜头包含 ≥2 句时，必须使用 remotion 的 `<Sequence from={...}>` 按句子起点编排入场与切换（第一句从 0 帧、后续句在各自 start_frame 触发对应阶段），让动效对齐真实配音节奏而不是猜帧；最后一段保持标题与主体图形可见到镜头结束，不要淡出成空白。

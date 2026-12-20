@@ -13,7 +13,7 @@
 **本地单机 AI 科普视频工具**：从文章导入、AI 拆解润色、分镜，到逐句 TTS、Remotion 逐镜头渲染、ffmpeg 拼接的全自动流水线。默认 SQLite + 本地文件系统 + 单个 Redis，前端由 FastAPI 直接托管。
 
 **定位**：个人自用、Windows 单机运行；洛琪希为《无职转生》角色，仅限非商业同人使用，遵守[需求文档第 11 章](docs/AI科普视频Agent系统需求分析文档.md)。
-**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台（含模型配置页与资产库导入/导出/删除） + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索 + Remotion 模板基础件与全片视觉规划（P1/P2）已跑通 + Remotion 画面质量四步优化（设计与排版组件、逐句时间轴、布局蓝图、确定性布局探针 P3，2026-12-20）+ 剪辑页背景音乐 BGM（多格式上传、轨道内移动/裁剪、音量、预览叠加与重渲染混音，2026-12-20）；质检模块已移除，渲染完成直接进入 READY，由用户自行质检；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
+**当前阶段**：M1 渲染原型 + M1.1 API/DB + M1.2 队列/渲染 worker + 文章导入/文稿优化 Agent + M3 分镜 Agent + 资产持久化/复用 + Asset Agent + M4.1 逐句配音 + M4.2 句级对齐（字级可选） + M5.1 局部修改/续跑/发布包 + Web 控制台（含模型配置页与资产库导入/导出/删除） + 分镜时间线编辑器 + Remotion 逐镜头代码生成 Agent（唯一渲染器）+ M8 多风格视频 + 渲染时联网图片搜索 + Remotion 模板基础件与全片视觉规划（P1/P2）已跑通 + Remotion 画面质量四步优化（设计与排版组件、逐句时间轴、布局蓝图、确定性布局探针 P3，2026-12-20）+ Remotion 创意导演提示升级（拒绝 PPT 模板感、每镜 hero moment、原创视觉隐喻/装置与电影感构图，2026-12-20）+ 剪辑页背景音乐 BGM（多格式上传、轨道内移动/裁剪、音量、预览叠加与重渲染混音，2026-12-20）；质检模块已移除，渲染完成直接进入 READY，由用户自行质检；按主题自动生成脚本的功能已移除，下一步成本报表与监控。
 
 <p align="center">
   <img src="docs/assets/showcase-promo.webp" alt="Roxy Pipeline 宣传图" width="100%" />
@@ -95,6 +95,7 @@ workflow       agent           media         asset         render
 | 系列与视频分离 | ✅ 2026-12-20：视频可独立存在；每个系列至少 1 个视频，视频页提供「添加到系列」，系列页管理/删除系列（删除保留视频，空系列自动清理） |
 | Remotion 模板与视觉规划（P1/P2） | ✅ 2026-12-20：16 风格语义 tokens + motion/Glyph/shapes 基础件；新增 8 种构图模式配方；生成前一次全片视觉规划写入 `episode.visual_plan` 并注入逐镜生成（规划失败降级、风格切换复用、`GET /remotion` 返回 visual_plan） |
 | Remotion 画面质量（P3） | ✅ 2026-12-20：`typography.tsx` 共享排版组件 + tokens/Stage/字号静态检查（禁裸 hex 与随意字号）；`line_timings` 逐句 `<Sequence>`；规划 `layout` 蓝图 + 逐句 `motion_beats`；8 份手工版黄金示例；沙箱 DOM 几何探针检查重叠/角色/字幕区/字号，按镜头打回重生（不引入 AI 视觉质检） |
+| Remotion 创意导演提示 | ✅ 2026-12-20：规划/逐镜提示词、Skill 与 8 份构图模式统一强化——拒绝 PPT 模板感，每镜 hero moment、原创视觉隐喻/装置、戏剧性尺度/景深/动效，黄金示例只作质量下限；安全区/探针/tokens/字号/代码规模等硬约束不变 |
 | M5.2 成本与监控 | ⏳ token/TTS 成本报表、告警与运维面板 |
 
 ## 界面预览
@@ -357,6 +358,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 渲染缓存键包含 renderer、Remotion 版本、镜像 digest、该镜头 code hash 和该镜头 style id，只失效受影响的镜头。
 - **渲染时联网图片搜索**：每个镜头生成前，Agent 会调用 DeepSeek 服务端联网工具 `deepseek_web_search` 自主判断该镜头是否需要真实网络图片（实拍/历史图像/科学示意图等）；需要时联网搜索可下载的图片 URL，由宿主 Python 下载、校验并规范化（长边 ≤1600px）到 `data/assets/web_image/` 和 workdir `public/assets/`，同时入库为 `web_image` 候选资产（记录来源页、站点、许可、原图 URL），再作为 `web_images` 交给 Remotion Agent 用 `Img` + `staticFile` 放进画面。沙箱仍无网络，生成代码禁止引用任何外链；搜索/下载失败会自动降级，不影响生成。
 - 联网搜索配置：`REMOTION_WEB_SEARCH_ENABLED=true`（关闭后完全走原有的纯代码生成）、`REMOTION_WEB_SEARCH_MAX_IMAGES=2`（每镜头最多几张）、`REMOTION_WEB_SEARCH_TIMEOUT_S=180`。已生成网络图片的镜头会把 `web_images.json` 存在 workdir，重跑时恢复文件并复用镜头缓存；修改镜头说明会重新询问是否替换图片。
+- **创意导演提示（2026-12-20）**：`prompts/remotion/system.md`、`generate_shot.md`、`plan_system.md`、`plan_episode.md`、8 份 `patterns/*.md` 与 `SKILL.md` 统一要求拒绝 PPT 模板感，每镜设计 hero moment（原创视觉隐喻/装置、超尺度对比、景深与镜头运动、生长/变形/破裂/morph、聚光等），规划中的 `throughline`/`motifs`/`visual_concept` 与每句 `motion_beats` 要有具体戏剧动作，相邻镜头在构图/视角/尺度/动势上明显不同；黄金示例和模式骨架只是质量下限，不是照抄模板。所有安全区、24px 间距、不压角色、不重叠、92% 帧完整、tokens/字号白名单、≤7000 字符/180 行与固定依赖约束不变。提示词变化会使 `prompt_hash`/`plan_prompt_hash` 变化，旧 READY 镜头与缓存规划下次 codegen 重新生成。
 
 ### 视频风格（多选与分镜组固定）
 
