@@ -29,6 +29,7 @@ from app.agents.remotion.service import (
     start_remotion_codegen,
 )
 from app.core.config import get_settings
+from app.providers.llm import current_thinking_override
 from app.models.core import (
     Episode,
     EpisodeStatus,
@@ -485,6 +486,58 @@ async def test_codegen_uses_and_caches_visual_plan(
     assert llm.plan_calls == 1
     assert llm.code_calls == 4
     assert '"id": "flat-vector"' in llm.code_prompts[-1]
+
+
+async def test_codegen_uses_thinking_for_planner_but_not_regular_shots(
+    episode, session, monkeypatch, tmp_path
+):
+    _, ep = episode
+    await seed_two_shots(session, ep["id"])
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_visual_plan_enabled", True)
+    monkeypatch.setattr(settings, "remotion_codegen_concurrency", 1)
+    monkeypatch.setattr(settings, "remotion_work_root", str(tmp_path))
+    monkeypatch.setattr(settings, "remotion_plan_thinking_enabled", True)
+    monkeypatch.setattr(settings, "remotion_plan_reasoning_effort", "high")
+    monkeypatch.setattr(settings, "remotion_plan_max_tokens", 24576)
+    monkeypatch.setattr(settings, "remotion_thinking_enabled", False)
+    monkeypatch.setattr(settings, "remotion_shot_max_tokens", 40960)
+    monkeypatch.setattr(settings, "remotion_thinking_token_budget", 32768)
+
+    class RecordingPlanLLM(PlanAwareLLM):
+        def __init__(self) -> None:
+            super().__init__()
+            self.provider = "deepseek"
+            self.plan_states: list[tuple[tuple[bool, str | None] | None, int]] = []
+            self.code_states: list[tuple[tuple[bool, str | None] | None, int]] = []
+
+        async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
+            state = (current_thinking_override(), max_tokens)
+            if "制定全片视觉规划" in user:
+                self.plan_states.append(state)
+            else:
+                self.code_states.append(state)
+            return await super().chat_json(
+                system, user, temperature=temperature, max_tokens=max_tokens
+            )
+
+    llm = RecordingPlanLLM()
+    monkeypatch.setattr("app.agents.remotion.service.build_llm", lambda: llm)
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.validate_workdir", lambda workdir: ""
+    )
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.image_digest", lambda: "sha256:test"
+    )
+
+    _, node = await start_remotion_codegen(session, ep["id"])
+    await session.commit()
+    result = await generate_remotion_code(session, ep["id"], node.id)
+    await session.commit()
+
+    assert result["failures"] == {}, result["failures"]
+    assert llm.plan_states == [((True, "high"), 24576 + 32768)]
+    assert llm.code_states == [((False, None), 40960), ((False, None), 40960)]
 
 
 async def test_codegen_falls_back_when_planner_keeps_failing(

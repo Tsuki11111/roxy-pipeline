@@ -9,6 +9,8 @@ import json
 import logging
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Protocol
 
@@ -44,6 +46,25 @@ class LLMError(RuntimeError):
 
 class LLMTruncatedError(LLMError):
     """模型输出触达 max_tokens 被截断；调用方应带着精简提示再试。"""
+
+
+_thinking_override: ContextVar[tuple[bool, str | None] | None] = ContextVar(
+    "llm_thinking_override", default=None
+)
+
+
+@contextmanager
+def llm_thinking_override(*, enabled: bool, reasoning_effort: str | None = None):
+    """单次调用级思考模式覆盖，并发协程之间互不影响。"""
+    token = _thinking_override.set((enabled, reasoning_effort))
+    try:
+        yield
+    finally:
+        _thinking_override.reset(token)
+
+
+def current_thinking_override() -> tuple[bool, str | None] | None:
+    return _thinking_override.get()
 
 
 class LLMClient(Protocol):
@@ -193,13 +214,19 @@ class DeepSeekClient:
     def _thinking_param(self) -> dict:
         if self.provider != "deepseek":
             return {}
+        override = _thinking_override.get()
+        if override is not None:
+            thinking_enabled, reasoning_effort = override
+        else:
+            thinking_enabled = self.thinking_enabled
+            reasoning_effort = self.reasoning_effort
         param: dict = {
             "thinking": {
-                "type": "enabled" if self.thinking_enabled else "disabled"
+                "type": "enabled" if thinking_enabled else "disabled"
             }
         }
-        if self.thinking_enabled and self.reasoning_effort:
-            param["reasoning_effort"] = self.reasoning_effort
+        if thinking_enabled and reasoning_effort:
+            param["reasoning_effort"] = reasoning_effort
         return param
 
     async def chat_json(
@@ -294,16 +321,20 @@ class DeepSeekClient:
 
             usage = data.get("usage") or {}
             hit, miss, hit_rate = _cache_usage(usage)
+            reasoning_tokens = (
+                (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+            )
             latency_ms = int((time.perf_counter() - started) * 1000)
             logger.info(
                 "llm model=%s provider=%s latency_ms=%d prompt_tokens=%s "
-                "completion_tokens=%s cache_hit_tokens=%s cache_miss_tokens=%s "
-                "cache_hit_rate=%s",
+                "completion_tokens=%s reasoning_tokens=%s cache_hit_tokens=%s "
+                "cache_miss_tokens=%s cache_hit_rate=%s",
                 self.model,
                 self.provider,
                 latency_ms,
                 usage.get("prompt_tokens"),
                 usage.get("completion_tokens"),
+                reasoning_tokens,
                 hit,
                 miss,
                 hit_rate,

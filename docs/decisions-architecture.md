@@ -20,7 +20,7 @@
 - **构图模式库**：在 `prompts/remotion/patterns/*.md` 沉淀 8 种构图配方（隐喻场景、对比、流程管线、分层堆栈、大数字、时间线、解剖标注、分栏），只规定结构与动效蓝本，不绑定配色/字体/材质。
 - **P2 全片视觉规划**：逐镜生成前用当前文本模型做一次规划（`planner.py` + `plan_system.md`/`plan_episode.md`），输出 `throughline / motifs / sections / shots`，存入 `episode.visual_plan` 与 `visual_plan_hash`（迁移 `j5e6f7a8b9c0`）；规划只决定「画什么、怎么组织、母题是什么」，风格指南仍决定「怎么画」。
 - **缓存与局部重生成**：规划输入 hash 覆盖剧集上下文、分镜文本/结构、规划提示词/模式文档、模型，不含风格；风格切换复用 plan，脚本/分镜/规划提示变化才重算。单镜 payload 注入共享规划、本镜方案、章节方案与相邻镜头摘要；单镜 `input_hash` 包含规划切片与模式 id；`prompt_hash()` 递归覆盖所有提示词/模式/风格文档与 Skill。
-- **降级与校验**：规划失败或校验失败带错误重试一次，仍失败则使用确定性 `fallback_visual_plan`，不阻塞渲染；`shot_plan.motif_ids` 对应节点必须带 `data-motif="<id>"`，缺失由静态检查打回重试。`REMOTION_VISUAL_PLAN_ENABLED`（默认 true）可关闭规划，`REMOTION_PLAN_MAX_TOKENS=12000` 控制规划输出。`GET /episodes/{id}/remotion` 返回 `visual_plan`。
+- **降级与校验**：规划失败或校验失败带错误重试一次，仍失败则使用确定性 `fallback_visual_plan`，不阻塞渲染；`shot_plan.motif_ids` 对应节点必须带 `data-motif="<id>"`，缺失由静态检查打回重试。`REMOTION_VISUAL_PLAN_ENABLED`（默认 true）可关闭规划，`REMOTION_PLAN_MAX_TOKENS=24576` 控制规划输出。`GET /episodes/{id}/remotion` 返回 `visual_plan`。
 
 ### 理由
 
@@ -465,7 +465,7 @@ Playwright 逐帧渲染稳定、可复现，但镜头画面由固定 HTML 模板
 ### 代价与风险
 
 - 多一个 Node/Chromium 运行时和 Docker 镜像（约 1–2GB），VM 需预留磁盘。
-- 每镜头一次 LLM 调用，长代码可能被 `max_tokens` 截断；当前默认上限 24576（`REMOTION_SHOT_MAX_TOKENS`），并通过 Skill 限制代码 ≤7000 字符。
+- 每镜头一次 LLM 调用，长代码可能被 `max_tokens` 截断；当前默认上限 40960（`REMOTION_SHOT_MAX_TOKENS`），并通过 Skill 限制代码 ≤7000 字符。
 - 生成代码质量不稳定：可能出现浅底浅字、缺角色、布局空；需要 Skill 约束 + QC + 人工抽查。
 - Remotion 许可：个人/非商业免费；商用需获得 Remotion 授权，本项目保持个人非商业。
 - LLM 生成的代码有安全风险，必须始终在沙箱内执行，不能直接在宿主机 `npm run`。
@@ -529,7 +529,7 @@ P1/P2 落地后，自动生成的视频与手工版相比仍有明显差距：�
 1. **设计系统与排版组件**：模板新增 `typography.tsx`（10 级 `TYPE_SCALE` + `Headline/BodyText/Kicker/Tag/IconBadge/ScenePanel/SafeContent`），全部消费风格 `tokens`；静态检查 `_check_design_system` 强制 `<Stage>`、`useEpisodeStyle().tokens`、typography 组件，禁止裸 hex（仅允许 `#fff/#000` 特殊对比）、字面量 `fontFamily`、非白名单 `fontSize`；16 份风格指南声明「hex 只是参考、代码用 tokens」。
 2. **逐句时间轴**：`_shot_line_timings` 将 ShotLine 时长/余量换算为镜头内相对帧 `line_timings` 注入 payload；≥2 句镜头必须使用 `<Sequence>`，提示词/Skill 以 `line_timings[i].start_frame` 编排各句阶段的入场与切换。
 3. **布局蓝图与黄金示例**：`ShotPlan` 增加 `layout{primary, secondary, annotation, text_hierarchy}` 与逐句 `motion_beats{line, action, transition}`；校验要求覆盖每句并规范化排序，fallback 按模式与角色位置确定性补齐；8 份构图模式配方改为手工版级别黄金示例（SafeContent 局部坐标 + 层级排版 + 真实图形 + 逐句 Sequence）。
-4. **确定性布局探针（P3）**：`scripts/probe.mjs` 在沙箱内 `bundle → getCompositions → renderStill` 渲染关键帧（默认 92% 帧），用 DOM Range/元素包围盒检查文字重叠、文字/图形压角色、越界、底部字幕区、字号过小、字体回退、元素过少与占位过小；输出 `[probe] shot_XXXX` 行。服务端按镜头解析错误，带修复指导最多重试到 3 轮「validate → probe」；仅受影响镜头失败，其余可保持 READY（partial），全部失败才抛错。开关 `REMOTION_LAYOUT_PROBE_ENABLED`、`REMOTION_PROBE_FRAMES`、`REMOTION_PROBE_TIMEOUT_S`；单镜头输出上限 `REMOTION_SHOT_MAX_TOKENS=24576`（黄金示例 + 思考模式下 16384 仍会截断复杂镜头）。
+4. **确定性布局探针（P3）**：`scripts/probe.mjs` 在沙箱内 `bundle → getCompositions → renderStill` 渲染关键帧（默认 92% 帧），用 DOM Range/元素包围盒检查文字重叠、文字/图形压角色、越界、底部字幕区、字号过小、字体回退、元素过少与占位过小；输出 `[probe] shot_XXXX` 行。服务端按镜头解析错误，带修复指导最多重试到 3 轮「validate → probe」；仅受影响镜头失败，其余可保持 READY（partial），全部失败才抛错。开关 `REMOTION_LAYOUT_PROBE_ENABLED`、`REMOTION_PROBE_FRAMES`、`REMOTION_PROBE_TIMEOUT_S`；单镜头输出上限 `REMOTION_SHOT_MAX_TOKENS=40960`（黄金示例 + 思考模式下 16384 仍会截断复杂镜头）。
 
 ### 理由
 
@@ -590,3 +590,70 @@ P1/P2 落地后，自动生成的视频与手工版相比仍有明显差距：�
 - 需要每期多首 BGM / 分段配乐：改为数组模型并补迁移与轨道多片段渲染。
 - 需要自动压低人声/闪避：引入 sidechaincompress，并评估对混音流程与测试的影响。
 - 需要跨期复用 BGM 资产库：把 BGM 纳入 `asset` 表（`reuse_key`）并在上传时去重。
+
+---
+
+## ADR-017：风格列表增删不渲染，分镜组风格草稿保存才重生成
+
+### 背景
+
+原先 `PUT /episodes/{id}/style` 增删可选风格列表时，会按循环分配重新计算分镜组生效风格并自动触发受影响组的 `remotion.generate`；分镜组下拉框一改也立即保存并重生成。用户要求：加入/移出风格列表不应触发重渲染；分镜组风格允许修改，但未保存前不渲染，只有点击「保存并重渲染」才保存并重渲染。
+
+### 决策
+
+1. **`PUT /episodes/{id}/style` 只维护可选范围**：保留现有分组生效风格（列表非空时写入 `group_styles` 固定旧分配），不调用 `_regenerate_shots`、不创建 outbox 事件；仅当旧列表为空时按新列表循环分配。
+2. **分镜组保存使用草稿 + 批量接口**：前端风格页下拉框只修改本地 `groupDraft`，不发请求；按钮「保存并重渲染」调用新接口 `PUT /episodes/{id}/style/groups`（`{"group_styles": {...}}`），一次提交所有分组当前显示的风格；原单组接口 `/style/group` 复用同一后端逻辑。
+3. **以已生成映射为基线计算受影响组**：后端优先取 `remotion_meta.group_styles`（上一次 codegen 的生效映射）作为基线，与保存后的生效映射比较，把所有生效风格变化的分镜组 `shot_ids` 合并后只调用一次 `start_remotion_codegen(auto_render=True)`；无变化不生成任务；已有代码但状态不可自动生成时标记 `remotion_meta.status=stale`。
+4. **前端脏状态判断**：草稿与已保存值不同，或已渲染映射（`remotion_meta.status` 为 ready/partial/failed）中的风格与当前显示值不同时启用「保存并重渲染」；stale/generating/cancelled 不作为脏基线，避免保存后按钮残留可点。
+
+### 理由
+
+- 符合用户操作心智：风格列表只是「可选池」，真正把某个风格应用到镜头是一次明确的保存动作，避免挑选风格过程中反复调用模型和重渲染。
+- 批量接口避免多个分镜组逐组分次保存时，第一个请求开启 codegen 导致后续请求 409；一次 codegen 也只重生成所有受影响组。
+- 以 `remotion_meta.group_styles` 为基线可覆盖「列表变更后显示风格与上次生成不一致」的情况，用户点保存时能把差异补齐。
+
+### 代价与风险
+
+- 加入/移出风格列表后界面与成片可能短暂不同步，直到用户点击「保存并重渲染」；界面通过顶部说明文案提示这一行为。
+- 修改分镜组下拉框未保存时切换 Tab/刷新页面会丢失草稿（当前无本地持久化）。
+- 旧列表为空、首次加入多个风格时仍会按顺序循环分配；如不希望自动分配，需要手动逐组保存覆盖，界面会将与上次生成不一致的分配标记为待保存。
+
+### 重新评估触发条件
+
+- 需要分组风格的草稿持久化或多用户协作：引入服务端草稿字段或前端 local storage。
+- 需要风格列表变化也自动预览/渲染：恢复列表更新触发只生成不渲染的轻量流程，但需与用户确认。
+
+---
+
+## ADR-018：Remotion 思考策略——规划一次推理、镜头默认非思考、失败重试升级
+
+### 背景
+
+Remotion 单镜头 codegen 默认开启思考（`REMOTION_THINKING_ENABLED=true`、`reasoning_effort=low`）时，复杂镜头思考 + JSON + TSX 容易触达 `max_tokens` 并触发重试；同时全片视觉规划（P2）反而走全局非思考。用户要求把推理强度保留在关键位置，但不让常规镜头输出思考 token，并让思考预算不挤占正文 `max_tokens`。
+
+### 决策
+
+1. **推理集中在全片视觉规划**：planner 开启思考（`REMOTION_PLAN_THINKING_ENABLED=true`、`REMOTION_PLAN_REASONING_EFFORT=high`），每期只调用一次并按 `visual_plan_hash` 缓存；常规镜头 codegen 默认关闭思考（`REMOTION_THINKING_ENABLED=false`）。
+2. **失败镜头升级思考**：静态校验、布局探针失败、编译错误、连续性修复与截断重试时，仅对该镜头启用思考（`REMOTION_RETRY_THINKING_ENABLED=true`、`REMOTION_RETRY_REASONING_EFFORT=low`）；`_generate_with_retry` 第 1 次尝试非思考，重试（attempt > 0）或 `thinking_retry=True` 的修复调用升级思考。
+3. **按调用覆盖思考参数**：`app/providers/llm.py` 增加 `contextvars` 级 `llm_thinking_override(enabled, reasoning_effort)`，`DeepSeekClient._thinking_param()` 优先使用上下文覆盖；避免并发镜头共享同一 LLM client 时靠修改实例属性互相串味。
+4. **思考预算与正文预算分开**：新增 `REMOTION_THINKING_TOKEN_BUDGET`（默认 32768）。DeepSeek 官方文档将 reasoning_tokens 计入 completion_tokens，因此开启思考时实际传 `max_tokens = 正文预算 + 思考预算`（仅 DeepSeek 生效），保证正文 `REMOTION_SHOT_MAX_TOKENS`/`REMOTION_PLAN_MAX_TOKENS` 额度不被思考挤占；关闭思考时仍只传正文预算。
+
+### 理由
+
+- 每期一次规划思考 + 缓存，比每镜头思考少一个数量级的思考 token 调用，同时规划级视觉主线/motifs/layout/motion_beats 仍提供最强推理。
+- 常规镜头已有黄金示例、设计系统静态检查与确定性布局探针作为外部化校验，大多数镜头不需要自身 CoT；困难镜头失败时再升级思考，把成本花在真正需要的地方。
+- contextvars 覆盖天然适配 asyncio 并发，无需改造所有 LLM 调用签名或测试替身。
+- 思考预算单列使“思考不挤占正文额度”成为显式配置，同时保留 DeepSeek 仍将 reasoning 计入 completion 时的安全余量。
+
+### 代价与风险
+
+- 常规镜头关闭思考后，局部构图与细节质量可能下降；需要依赖规划质量、黄金示例、静态检查与探针重试兜底，建议用试跑集 A/B 对比。
+- 升级思考仅发生在校验/探针/连续性失败之后；若模型首轮写出能通过静态检查但视觉平庸的代码，不会触发思考升级。
+- 规划思考使用 `high` 且思考预算较大，单次规划耗时和 token 成本上升；但每期只发生一次，且规划缓存复用。
+- 思考预算只是 API `max_tokens` 上限的扩展，不改变服务端对 reasoning tokens 的计费/统计；实际用量仍以 `usage.completion_tokens_details.reasoning_tokens` 为准。
+
+### 重新评估触发条件
+
+- 常规镜头非思考后成片质量明显下降：扩大失败判定（例如加入更多探针帧/检查项）或考虑对特定复杂镜头类型（角色多、图表多）始终开启思考。
+- 单次规划 thinking high 成本/耗时过高：下调 `REMOTION_PLAN_REASONING_EFFORT` 或 `REMOTION_THINKING_TOKEN_BUDGET`。
+- Provider 调整 reasoning token 与 `max_tokens` 的计费/截断口径：同步调整 `REMOTION_THINKING_TOKEN_BUDGET` 与文档。

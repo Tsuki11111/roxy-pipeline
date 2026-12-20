@@ -8,6 +8,7 @@ from app.providers.llm import (
     DeepSeekClient,
     LLMTruncatedError,
     extract_json,
+    llm_thinking_override,
 )
 
 
@@ -176,3 +177,44 @@ async def test_chat_json_sends_reasoning_effort_when_thinking_enabled(monkeypatc
     assert await client.chat_json("system", "user") == {}
     assert captured["thinking"] == {"type": "enabled"}
     assert captured["reasoning_effort"] == "low"
+
+
+async def test_chat_json_thinking_override_is_scoped_per_call(monkeypatch):
+    captured: list[dict] = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": "{}"}, "finish_reason": "stop"}
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            captured.append(dict(kwargs.get("json") or {}))
+            return FakeResponse()
+
+    monkeypatch.setattr("app.providers.llm.httpx.AsyncClient", FakeAsyncClient)
+    client = DeepSeekClient(
+        api_key="test", base_url="http://example.invalid", model="deepseek-flash"
+    )
+    with llm_thinking_override(enabled=True, reasoning_effort="high"):
+        await client.chat_json("system", "user")
+    await client.chat_json("system", "user")
+    assert captured[0]["thinking"] == {"type": "enabled"}
+    assert captured[0]["reasoning_effort"] == "high"
+    assert captured[1]["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in captured[1]

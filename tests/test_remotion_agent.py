@@ -15,7 +15,10 @@ from app.agents.remotion.service import (
     generate_remotion_code,
     start_remotion_codegen,
 )
-from app.providers.llm import LLMTruncatedError
+from app.providers.llm import (
+    LLMTruncatedError,
+    current_thinking_override,
+)
 from app.render.service import RenderRequestError, start_auto_render
 from app.core.config import get_settings
 from app.models.core import (
@@ -67,6 +70,21 @@ class FakeRemotionLLM:
             "code": CODE,
             "summary": "test shot",
         }
+
+
+class ThinkingCaptureRemotionLLM(FakeRemotionLLM):
+    def __init__(self, *, fail_first: bool = False) -> None:
+        self.provider = "deepseek"
+        self.fail_first = fail_first
+        self.calls: list[tuple[tuple[bool, str | None] | None, int]] = []
+
+    async def chat_json(self, system, user, *, temperature=0.7, max_tokens=2000):
+        self.calls.append((current_thinking_override(), max_tokens))
+        if self.fail_first and len(self.calls) == 1:
+            raise LLMTruncatedError("response truncated by max_tokens")
+        return await super().chat_json(
+            system, user, temperature=temperature, max_tokens=max_tokens
+        )
 
 
 class CapturingRemotionLLM(FakeRemotionLLM):
@@ -774,10 +792,10 @@ async def test_generate_applies_remotion_thinking_setting(
     settings = get_settings()
     monkeypatch.setattr(settings, "remotion_codegen_concurrency", 1)
     monkeypatch.setattr(settings, "remotion_thinking_enabled", True)
-    monkeypatch.setattr(settings, "remotion_reasoning_effort", "low")
-    llm = FakeRemotionLLM()
-    llm.thinking_enabled = False
-    llm.reasoning_effort = "high"
+    monkeypatch.setattr(settings, "remotion_reasoning_effort", "high")
+    monkeypatch.setattr(settings, "remotion_shot_max_tokens", 1000)
+    monkeypatch.setattr(settings, "remotion_thinking_token_budget", 500)
+    llm = ThinkingCaptureRemotionLLM()
     monkeypatch.setattr("app.agents.remotion.service.build_llm", lambda: llm)
     monkeypatch.setattr(
         "app.agents.remotion.docker.validate_workdir", lambda workdir: ""
@@ -791,8 +809,37 @@ async def test_generate_applies_remotion_thinking_setting(
     await generate_remotion_code(session, ep["id"], node.id)
     await session.commit()
 
-    assert llm.thinking_enabled is True
-    assert llm.reasoning_effort == "low"
+    assert llm.calls == [((True, "high"), 1500)]
+
+
+async def test_generate_uses_non_thinking_first_then_thinking_on_retry(
+    episode, session, monkeypatch
+):
+    _, ep = episode
+    await seed_ready_episode(session, ep["id"])
+    settings = get_settings()
+    monkeypatch.setattr(settings, "remotion_codegen_concurrency", 1)
+    monkeypatch.setattr(settings, "remotion_thinking_enabled", False)
+    monkeypatch.setattr(settings, "remotion_retry_thinking_enabled", True)
+    monkeypatch.setattr(settings, "remotion_retry_reasoning_effort", "low")
+    monkeypatch.setattr(settings, "remotion_shot_max_tokens", 1000)
+    monkeypatch.setattr(settings, "remotion_thinking_token_budget", 500)
+    llm = ThinkingCaptureRemotionLLM(fail_first=True)
+    monkeypatch.setattr("app.agents.remotion.service.build_llm", lambda: llm)
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.validate_workdir", lambda workdir: ""
+    )
+    monkeypatch.setattr(
+        "app.agents.remotion.docker.image_digest", lambda: "sha256:test"
+    )
+
+    _, node = await start_remotion_codegen(session, ep["id"])
+    await session.commit()
+    result = await generate_remotion_code(session, ep["id"], node.id)
+    await session.commit()
+
+    assert result["failures"] == {}
+    assert llm.calls == [((False, None), 1000), ((True, "low"), 1500)]
 
 
 async def test_generate_retries_truncated_with_compact_feedback(

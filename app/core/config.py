@@ -130,7 +130,7 @@ class Settings(BaseSettings):
     remotion_layout_probe_enabled: bool = True
     remotion_probe_frames: str = "0.92"
     remotion_probe_timeout_s: float = 600.0
-    remotion_shot_max_tokens: int = 24576
+    remotion_shot_max_tokens: int = 40960
     remotion_only: bool = True
     remotion_version: str = "4.0.539"
     # 渲染时由镜头 Agent 自主调用 DeepSeek 联网工具搜索网络图片；失败自动降级。
@@ -138,11 +138,18 @@ class Settings(BaseSettings):
     remotion_web_search_max_images: int = 2
     remotion_web_search_timeout_s: float = 180.0
     remotion_progress_enabled: bool = True
-    remotion_thinking_enabled: bool = True
+    # 常规镜头 codegen 默认关闭思考；失败/截断镜头重试时再升级思考。
+    remotion_thinking_enabled: bool = False
     remotion_reasoning_effort: str = "low"
+    remotion_retry_thinking_enabled: bool = True
+    remotion_retry_reasoning_effort: str = "low"
     # 全片视觉规划：一次规划调用生成 episode.visual_plan，分镜组/镜头按规划切片生成。
     remotion_visual_plan_enabled: bool = True
-    remotion_plan_max_tokens: int = 12000
+    remotion_plan_max_tokens: int = 24576
+    remotion_plan_thinking_enabled: bool = True
+    remotion_plan_reasoning_effort: str = "high"
+    # 开启思考时额外加在正文 max_tokens 上的思考预算，避免思考 token 挤占正文输出额度。
+    remotion_thinking_token_budget: int = 32768
     render_progress_enabled: bool = True
     renderer_version: str = "m6.5-black-subtitle"
     asset_storage: str = "local"

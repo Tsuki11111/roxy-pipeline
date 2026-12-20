@@ -354,7 +354,7 @@ async def generate_visual_plan(
     *,
     context: dict[str, Any],
     shot_infos: list[dict[str, Any]],
-    max_tokens: int = 12000,
+    max_tokens: int = 24576,
     temperature: float = 0.35,
 ) -> VisualPlan:
     ordered = sorted(shot_infos, key=lambda item: int(item.get("seq", 0)))

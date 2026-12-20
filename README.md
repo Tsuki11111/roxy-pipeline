@@ -318,7 +318,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 - 详情页可直接导入/润色文稿、生成与确认分镜、配音、对齐、渲染、发布包和发布，运行中显示节点进度并支持取消；渲染中进度卡显示逐镜头实时进度：阶段（逐镜头渲染 / 拼接与混音 / 导出成片）、已完成/总镜头数、失败与缓存复用数，以及当前正在渲染的镜头号和台词（接口 `GET /api/v1/episodes/{id}` 的 `render_progress`，Redis 存储，`RENDER_PROGRESS_ENABLED=true`，不可用时自动降级）。
 - 详情页「概览」显示 DeepSeek 缓存命中率仪表盘：本期/全站命中率、命中/未命中 tokens、最近 20 次调用明细，每 2 秒自动刷新（仅概览 Tab 激活时轮询）。指标由 `app/providers/llm_metrics.py` 写入 Redis，接口 `GET /api/v1/episodes/{id}/cache-metrics`，开关 `LLM_METRICS_ENABLED=true`；Redis 不可用时仅降级显示指标不可用，不影响 LLM 调用。
 - 详情页「剪辑」tab 是分镜时间线编辑器：成片预览 + 深色剪辑软件风格时间线 + 视觉属性面板。时间线含走带控制（播放/暂停、上一镜/下一镜、首尾）、`HH:MM:SS:FF` 时间码、缩放与「适应」、时间刻度尺、V1 画面轨 / A1 台词轨、与预览同步的可拖动播放头；点击/拖动刻度或轨道空白 seek，点击片段选择镜头并跳到镜头起点；片段以台词作为标签，缩小时自动简化文字。属性面板可改画面文案、角色立绘/位置/高度/缩放/底部距离与贴图层；旧卡片时代的卡片类型、背景、动作、入场方向控件已移除（背景由当前风格决定）。保存后只重渲染受影响镜头。
-- 详情页「风格」tab 在脚本确认后可从 16 种视频风格中多选，并为每个分镜组固定一种风格；同一视频可混用多种风格。切换时只重生成受影响分镜组的 Remotion 代码并自动重渲染。
+- 详情页「风格」tab 在脚本确认后可从 16 种视频风格中多选，并为每个分镜组固定一种风格；同一视频可混用多种风格。加入/移出风格列表不会触发重渲染；修改分镜组风格后点击「保存并重渲染」才保存并只重生成受影响分镜组的 Remotion 代码、自动重渲染。
 - 「镜头属性」顶部可直接写修改说明交给 Remotion Agent，只重生成当前镜头代码并自动重渲染。
 - 模型配置页（CC Switch 风格）分「文本 / Remotion」「图像生成」两个 Tab，用供应商列表管理多套配置：每行显示名称、类型、Base URL、模型与 Key 掩码，支持「启用」「测试」「编辑」「复制」「删除」，右上角「添加供应商」弹窗配置（文本支持 DeepSeek 官方 / 火山方舟 / 自定义 OpenAI 兼容，图像支持 Seedream / 自定义 OpenAI 兼容 / Mock）。弹窗支持「测试连接」验证 API Key 与连通性，以及「获取模型列表」（调用 `{Base URL}/models`，可搜索选择并自动填入模型名）；列表行的测试按钮也可直接验证已保存配置。多套配置保存在 `data/model_profiles.json`，点击「启用」后写入本地 `.env` 并即时生效（API 与 worker 后续任务自动重新读取，无需重启）；API Key 只显示末四位掩码，编辑时留空保持原值；当前使用中的配置不可删除；联网图片搜索仅在文本启用 DeepSeek 时可用；TTS 固定本地 IndexTTS2 只读。接口：`GET /api/v1/model-config`、`POST/PUT/DELETE /api/v1/model-config/{llm|image}/profiles[/{id}]`、`POST .../{id}/activate`、`POST .../{id}/duplicate`、`POST /api/v1/model-config/{llm|image}/test`、`POST .../models`。
 - 资产库支持按文稿生成素材、审批/拒绝、删除、单张导出，以及勾选/全部导出 ZIP（原图 + `manifest.json` 元数据）；页头「导入」可重新导入导出的 ZIP（按 `reuse_key` 跳过已存在项）；删除时只清理 `data/assets` 下无其他记录引用的文件，角色包等库外文件保留。表格展示缩略图，点击缩略图或「预览」可打开大图并查看类型、尺寸、来源、reuse_key、来源链接/许可、Prompt 与文件路径。
@@ -361,9 +361,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop_all.ps1 -Ke
 ### 视频风格（多选与分镜组固定）
 
 - 脚本确认后，详情页「风格」Tab 可从 16 种风格中多选：默认 **Claude 暖纸** + 来自 [Vincentwei1021/mg-styles-15](https://github.com/Vincentwei1021/mg-styles-15) 的 15 种 MG 风格（MIT，含扁平矢量、线条动画、等轴 2.5D、3D 渲染质感、逐帧手绘·线条沸腾、拼贴剪贴、液态流动、形变动画、几何包豪斯、复古合成波、极光玻璃拟态、综艺花字、粗描边贴纸科普、像素风、赛博 HUD）。
-- 每个分镜组固定一种风格；未单独指定的分组按所选风格顺序循环分配。同一分镜组的所有镜头共用该风格，不同分镜组可混用多种风格；风格只影响 Remotion 画面，不改脚本、分镜和配音。
-- 相关 API：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`{"style_ids": [...]}`）、`PUT /api/v1/episodes/{id}/style/group`（`{"group_key": "...", "style_id": "..."}`）。
-- 风格指南在 `prompts/remotion/styles/*.md`；Python 生成 Root 时按镜头包 `<StyleProvider styleId={...}>`，`Stage` 自动切换风格背景。不再有统一卡片组件（`PaperCard` 已移除），文字由生成代码按当前风格指南原生融入画面（纸面墨字、几何色块、贴纸、霓虹、HUD、玻璃薄板等），不再是叠在画面上的独立卡片图层。切换风格列表或分镜组风格时只重新生成受影响分镜组的镜头并自动重渲染，其余镜头缓存复用。
+- 每个分镜组固定一种风格；未单独指定的分组按所选风格顺序循环分配（风格列表增删时优先保留已有分组的生效风格）。同一分镜组的所有镜头共用该风格，不同分镜组可混用多种风格；风格只影响 Remotion 画面，不改脚本、分镜和配音。
+- 相关 API：`GET /api/v1/styles`、`GET /api/v1/episodes/{id}/style`、`PUT /api/v1/episodes/{id}/style`（`{"style_ids": [...]}`，只更新风格列表，不触发重渲染）、`PUT /api/v1/episodes/{id}/style/group`（单组）、`PUT /api/v1/episodes/{id}/style/groups`（`{"group_styles": {...}}`，批量保存并触发受影响分镜组重生成与重渲染）。
+- 风格指南在 `prompts/remotion/styles/*.md`；Python 生成 Root 时按镜头包 `<StyleProvider styleId={...}>`，`Stage` 自动切换风格背景。不再有统一卡片组件（`PaperCard` 已移除），文字由生成代码按当前风格指南原生融入画面（纸面墨字、几何色块、贴纸、霓虹、HUD、玻璃薄板等），不再是叠在画面上的独立卡片图层。加入/移出风格列表只改变可选范围；在分镜组下拉框修改后点击「保存并重渲染」，才会保存并只重新生成受影响分镜组的镜头、自动重渲染，其余镜头缓存复用。
 - 风格预览图在 `web/public/styles/`：15 张 MG 缩略图来自 mg-styles-15（许可证与署名见该目录 `README.md` / `LICENSE-mg-styles-15.txt`），`claude-paper.svg` 为自制预览。
 
 构建沙箱镜像（仓库根目录）：
@@ -429,7 +429,7 @@ Celery/Redis worker 已在快速开始中给出启动命令；Web 控制台见�
 - DeepSeek Base URL：`https://api.deepseek.com`
 - 火山方舟 Base URL：`https://ark.cn-beijing.volces.com/api/v3`
 - DeepSeek 提示词按「静态规则 → 单期上下文 → 风格指南 → 单镜头动态数据」组织以命中自动前缀缓存；Remotion Skill 只在系统提示注入一次，多分镜组并发生成前会先串行预热首个镜头；调用日志输出 `cache_hit_tokens` / `cache_miss_tokens` / `cache_hit_rate`。
-- `deepseek-flash` 全局默认关闭思考模式：请求带 `thinking: {"type": "disabled"}`，不返回 `reasoning_content`，`completion_tokens` 不含思考过程；需要更强推理时在 `.env` 设 `DEEPSEEK_THINKING_ENABLED=true`。**Remotion codegen 例外**：默认单独开启思考并设 `reasoning_effort=low`（`REMOTION_THINKING_ENABLED=true`、`REMOTION_REASONING_EFFORT=low`，仅作用于 Remotion 镜头代码生成，用于保证画面布局与信息图质量；开启思考时 `completion_tokens` 包含 reasoning tokens，设为 false 可降低输出 token 与耗时但画面质量可能下降）。
+- `deepseek-flash` 全局默认关闭思考模式：请求带 `thinking: {"type": "disabled"}`，不返回 `reasoning_content`，`completion_tokens` 不含思考过程；需要更强推理时在 `.env` 设 `DEEPSEEK_THINKING_ENABLED=true`。**Remotion 思考策略**：常规镜头 codegen 默认关闭思考（`REMOTION_THINKING_ENABLED=false`）；全片视觉规划开启一次思考（`REMOTION_PLAN_THINKING_ENABLED=true`、`REMOTION_PLAN_REASONING_EFFORT=high`，按 plan hash 缓存）；静态校验/布局探针失败或输出截断的镜头重试时升级为思考（`REMOTION_RETRY_THINKING_ENABLED=true`、`REMOTION_RETRY_REASONING_EFFORT=low`）；开启思考时 API 的 `max_tokens` 额外加 `REMOTION_THINKING_TOKEN_BUDGET=32768` 的思考预算，正文仍保有完整 `REMOTION_SHOT_MAX_TOKENS` / `REMOTION_PLAN_MAX_TOKENS` 额度。
 - 校验脚本：[scripts/tools/check_llm.py](scripts/tools/check_llm.py)；Key 只在本地 `.env`，不会提交。
 
 ## 文档

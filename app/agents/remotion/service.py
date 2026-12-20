@@ -77,7 +77,7 @@ from app.models.core import (
     ScriptLine,
     Shot,
 )
-from app.providers.llm import LLMTruncatedError, build_llm
+from app.providers.llm import LLMTruncatedError, build_llm, llm_thinking_override
 from app.providers.llm_metrics import llm_episode_scope
 from app.render.service import _char_timings_from_audio
 from app.render.timeline import build_timeline
@@ -745,6 +745,7 @@ async def _generate_one(
     error_feedback: str = "",
     instruction: str = "",
     current_code: str = "",
+    max_tokens: int | None = None,
 ) -> ShotCodeOutput:
     shot_plan = payload.get("shot_plan")
     if not isinstance(shot_plan, dict):
@@ -813,7 +814,11 @@ async def _generate_one(
         load_system_prompt(),
         prompt,
         temperature=0.4,
-        max_tokens=get_settings().remotion_shot_max_tokens,
+        max_tokens=(
+            max_tokens
+            if max_tokens is not None
+            else get_settings().remotion_shot_max_tokens
+        ),
     )
     data = json.loads(raw) if isinstance(raw, str) else raw
     result = ShotCodeOutput.model_validate(data)
@@ -1103,12 +1108,22 @@ async def generate_remotion_code(
                 active_plan = None
         if active_plan is None:
             try:
-                with llm_episode_scope(episode_id):
+                plan_thinking_enabled = bool(settings.remotion_plan_thinking_enabled)
+                plan_max_tokens = settings.remotion_plan_max_tokens
+                if (
+                    plan_thinking_enabled
+                    and getattr(llm, "provider", None) == "deepseek"
+                ):
+                    plan_max_tokens += settings.remotion_thinking_token_budget
+                with llm_episode_scope(episode_id), llm_thinking_override(
+                    enabled=plan_thinking_enabled,
+                    reasoning_effort=settings.remotion_plan_reasoning_effort or None,
+                ):
                     active_plan = await generate_visual_plan(
                         llm,
                         context=context,
                         shot_infos=shot_infos,
-                        max_tokens=settings.remotion_plan_max_tokens,
+                        max_tokens=plan_max_tokens,
                     )
             except Exception as exc:
                 logger.warning(
@@ -1171,10 +1186,6 @@ async def generate_remotion_code(
         groups.setdefault(str(group_key), []).append(payload)
 
     await start_codegen_progress(episode_id, len(payloads))
-    if hasattr(llm, "thinking_enabled"):
-        llm.thinking_enabled = bool(settings.remotion_thinking_enabled)
-    if hasattr(llm, "reasoning_effort"):
-        llm.reasoning_effort = settings.remotion_reasoning_effort or None
     semaphore = asyncio.Semaphore(max(1, settings.remotion_codegen_concurrency))
 
     def _retry_feedback(error: Exception, previous: str) -> str:
@@ -1242,14 +1253,41 @@ async def generate_remotion_code(
             parts.append(f"请修正以下问题并输出完整可运行的 TSX：{message}")
         return "\n".join(parts)
 
-    async def _generate_with_retry(payload: dict, error_feedback: str | None = None):
+    def _shot_thinking(
+        attempt: int, *, escalated: bool = False
+    ) -> tuple[bool, str | None, int]:
+        if settings.remotion_thinking_enabled:
+            enabled = True
+            effort = settings.remotion_reasoning_effort or None
+        elif (escalated or attempt > 0) and settings.remotion_retry_thinking_enabled:
+            enabled = True
+            effort = settings.remotion_retry_reasoning_effort or None
+        else:
+            enabled = False
+            effort = None
+        token_limit = settings.remotion_shot_max_tokens
+        if enabled and getattr(llm, "provider", None) == "deepseek":
+            token_limit += settings.remotion_thinking_token_budget
+        return enabled, effort, token_limit
+
+    async def _generate_with_retry(
+        payload: dict,
+        error_feedback: str | None = None,
+        *,
+        thinking_retry: bool = False,
+    ):
         revision = payload.get("revision") or {}
         style_guide = style_guides[payload["style"]["id"]]
         feedback = (error_feedback or "").strip()
         last_error: Exception | None = None
         for attempt in range(3):
+            enabled, effort, token_limit = _shot_thinking(
+                attempt, escalated=thinking_retry
+            )
             try:
-                with llm_episode_scope(episode_id):
+                with llm_episode_scope(episode_id), llm_thinking_override(
+                    enabled=enabled, reasoning_effort=effort
+                ):
                     return await _generate_one(
                         llm,
                         context=context,
@@ -1258,6 +1296,7 @@ async def generate_remotion_code(
                         error_feedback=feedback,
                         instruction=str(revision.get("instruction") or ""),
                         current_code=str(revision.get("current_code") or ""),
+                        max_tokens=token_limit,
                     )
             except (RemotionPolicyError, LLMTruncatedError) as exc:
                 last_error = exc
@@ -1377,7 +1416,9 @@ async def generate_remotion_code(
                             issue = _check_continuity(result.code, payload)
                             if issue:
                                 result = await _generate_with_retry(
-                                    payload, error_feedback=issue
+                                    payload,
+                                    error_feedback=issue,
+                                    thinking_retry=True,
                                 )
                                 remaining = _check_continuity(result.code, payload)
                                 if remaining:
@@ -1405,7 +1446,11 @@ async def generate_remotion_code(
             try:
                 return (
                     payload,
-                    await _generate_with_retry(payload, error_feedback=error_feedback),
+                    await _generate_with_retry(
+                        payload,
+                        error_feedback=error_feedback,
+                        thinking_retry=True,
+                    ),
                     None,
                 )
             except Exception as exc:
