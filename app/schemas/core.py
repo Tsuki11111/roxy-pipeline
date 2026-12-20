@@ -171,6 +171,10 @@ class EpisodeGroupStyleRequest(BaseModel):
     style_id: str = Field(min_length=1, max_length=64)
 
 
+class EpisodeGroupStylesRequest(BaseModel):
+    group_styles: dict[str, str] = Field(default_factory=dict)
+
+
 class StyleGroupRead(BaseModel):
     key: str
     label: str

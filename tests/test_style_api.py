@@ -248,7 +248,7 @@ async def test_style_groups_and_group_assignment(client, episode, session):
     assert groups[f"shot:{shots[2].id}"]["style_id"] == "hud"
 
 
-async def test_style_list_change_regenerates_only_changed_groups(
+async def test_style_list_change_does_not_regenerate_and_keeps_groups(
     client, episode, session
 ):
     _, ep = episode
@@ -265,16 +265,13 @@ async def test_style_list_change_regenerates_only_changed_groups(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["style_ids"] == ["flat-vector", "hud"]
-    assert body["current_node"] == "remotion.generate"
-    assert body["remotion_meta"]["status"] == "generating"
-
+    assert body["group_styles"] == {"g1": "flat-vector", "g2": "flat-vector"}
+    assert body["current_node"] is None
+    assert body["remotion_meta"]["status"] == "ready"
     event = await session.scalar(
         select(OutboxEvent).where(OutboxEvent.event_type == "remotion.generate")
     )
-    assert event is not None
-    assert event.payload["episode_id"] == ep["id"]
-    assert event.payload["shot_ids"] == [shots[2].id]
-    assert event.payload["auto_render"] is True
+    assert event is None
 
 
 async def test_group_style_change_regenerates_only_that_group(
@@ -303,6 +300,56 @@ async def test_group_style_change_regenerates_only_that_group(
     assert event is not None
     assert event.payload["shot_ids"] == [shots[0].id, shots[1].id]
     assert event.payload["auto_render"] is True
+
+
+async def test_group_styles_batch_save_regenerates_all_changed_groups_once(
+    client, episode, session
+):
+    _, ep = episode
+    shots = await seed_shots_with_groups(session, ep["id"], ["g1", "g1", "g2"])
+    row = await session.get(Episode, ep["id"])
+    row.style_ids = ["flat-vector", "hud", "line-art"]
+    row.group_styles = {"g1": "flat-vector", "g2": "flat-vector"}
+    add_ready_remotion_rows(session, row, shots)
+    row.remotion_meta = {
+        **row.remotion_meta,
+        "group_styles": {"g1": "flat-vector", "g2": "flat-vector"},
+    }
+    await session.commit()
+
+    # 保存未变化的风格不生成任务
+    same = await client.put(
+        f"/api/v1/episodes/{ep['id']}/style/groups",
+        json={"group_styles": {"g1": "flat-vector", "g2": "flat-vector"}},
+    )
+    assert same.status_code == 200, same.text
+    assert same.json()["current_node"] is None
+    assert (
+        await session.scalar(
+            select(OutboxEvent).where(OutboxEvent.event_type == "remotion.generate")
+        )
+        is None
+    )
+
+    response = await client.put(
+        f"/api/v1/episodes/{ep['id']}/style/groups",
+        json={"group_styles": {"g1": "hud", "g2": "line-art"}},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["group_styles"] == {"g1": "hud", "g2": "line-art"}
+    assert body["current_node"] == "remotion.generate"
+
+    events = list(
+        await session.scalars(
+            select(OutboxEvent).where(OutboxEvent.event_type == "remotion.generate")
+        )
+    )
+    assert len(events) == 1
+    assert sorted(events[0].payload["shot_ids"]) == sorted(
+        [shots[0].id, shots[1].id, shots[2].id]
+    )
+    assert events[0].payload["auto_render"] is True
 
 
 class StyleAwareLLM:

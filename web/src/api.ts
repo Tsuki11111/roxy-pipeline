@@ -121,10 +121,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ style_ids: styleIds }),
     }),
-  updateEpisodeGroupStyle: (id: string, groupKey: string, styleId: string) =>
-    request<Episode>(`/api/v1/episodes/${id}/style/group`, {
+  updateEpisodeGroupStyles: (id: string, groupStyles: Record<string, string>) =>
+    request<Episode>(`/api/v1/episodes/${id}/style/groups`, {
       method: "PUT",
-      body: JSON.stringify({ group_key: groupKey, style_id: styleId }),
+      body: JSON.stringify({ group_styles: groupStyles }),
     }),
   listSeries: () => request<Series[]>("/api/v1/series"),
   createSeries: (payload: {

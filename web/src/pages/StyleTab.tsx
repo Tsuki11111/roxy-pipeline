@@ -37,12 +37,13 @@ interface Props {
 }
 
 export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const [styles, setStyles] = useState<VideoStyle[]>([]);
   const [styleState, setStyleState] = useState<EpisodeStyleState | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [groupBusyKey, setGroupBusyKey] = useState<string | null>(null);
+  const [groupSaving, setGroupSaving] = useState(false);
+  const [groupDraft, setGroupDraft] = useState<Record<string, string>>({});
 
   const load = async () => {
     setLoading(true);
@@ -53,6 +54,7 @@ export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
       ]);
       setStyles(styleResult.styles);
       setStyleState(stateResult);
+      setGroupDraft({});
     } catch (error) {
       message.error(String(error));
     } finally {
@@ -74,10 +76,20 @@ export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
   );
   const locked = LOCKED_STATUSES.has(episode.status);
   const taskRunning = Boolean(episode.current_node);
-  const hasCode = Boolean(
-    episode.remotion_meta?.shots &&
-      Object.keys(episode.remotion_meta.shots).length > 0,
-  );
+  const groups = styleState?.groups ?? [];
+  const remotionStatus = episode.remotion_meta?.status as string | undefined;
+  const renderedGroups =
+    remotionStatus && !["stale", "generating", "cancelled"].includes(remotionStatus)
+      ? (episode.remotion_meta?.group_styles as
+          | Record<string, string>
+          | undefined)
+      : undefined;
+  const pendingChanges = groups.some((group) => {
+    const value = groupDraft[group.key] ?? group.style_id;
+    if (value !== group.style_id) return true;
+    const rendered = renderedGroups?.[group.key];
+    return rendered !== undefined && rendered !== value;
+  });
 
   const toggleStyle = async (style: VideoStyle) => {
     if (locked || taskRunning || busyId) return;
@@ -85,77 +97,42 @@ export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
     const nextIds = removing
       ? selectedIds.filter((styleId) => styleId !== style.id)
       : [...selectedIds, style.id];
-    const doApply = async () => {
-      setBusyId(style.id);
-      try {
-        const next = await api.updateEpisodeStyles(episode.id, nextIds);
-        message.success(
-          next.current_node
-            ? "已更新风格列表，正在重新生成受影响的分镜组"
-            : next.style_ids.length
-              ? `已更新视频风格列表（${next.style_ids.length} 种）`
-              : "已清空风格列表，将使用默认 Claude 暖纸",
-        );
-        await onChanged();
-      } catch (error) {
-        message.error(String(error));
-      } finally {
-        setBusyId(null);
-      }
-    };
-    if (hasCode) {
-      modal.confirm({
-        title: removing
-          ? `移出「${style.name}」？`
-          : `加入「${style.name}」？`,
-        content:
-          "更新风格列表后，受影响的分镜组会重新生成 Remotion 代码并重渲染；未受影响的镜头保留缓存。",
-        okText: "更新并继续",
-        cancelText: "取消",
-        onOk: doApply,
-      });
-      return;
+    setBusyId(style.id);
+    try {
+      await api.updateEpisodeStyles(episode.id, nextIds);
+      message.success(
+        removing
+          ? `已从风格列表移出「${style.name}」`
+          : `已把「${style.name}」加入风格列表`,
+      );
+      await onChanged();
+    } catch (error) {
+      message.error(String(error));
+    } finally {
+      setBusyId(null);
     }
-    await doApply();
   };
 
-  const applyGroupStyle = async (group: StyleGroup, styleId: string) => {
-    if (locked || taskRunning || groupBusyKey || styleId === group.style_id) {
-      return;
+  const saveGroupStyles = async () => {
+    if (locked || taskRunning || groupSaving || !styleState) return;
+    const payload: Record<string, string> = {};
+    for (const group of styleState.groups) {
+      payload[group.key] = groupDraft[group.key] ?? group.style_id;
     }
-    const styleName =
-      styles.find((style) => style.id === styleId)?.name ?? styleId;
-    const doApply = async () => {
-      setGroupBusyKey(group.key);
-      try {
-        const next = await api.updateEpisodeGroupStyle(
-          episode.id,
-          group.key,
-          styleId,
-        );
-        message.success(
-          next.current_node
-            ? `分镜组「${group.label}」已固定为 ${styleName}，正在重新生成该组镜头`
-            : `分镜组「${group.label}」已固定为 ${styleName}`,
-        );
-        await onChanged();
-      } catch (error) {
-        message.error(String(error));
-      } finally {
-        setGroupBusyKey(null);
-      }
-    };
-    if (hasCode) {
-      modal.confirm({
-        title: `把分镜组「${group.label}」固定为「${styleName}」？`,
-        content: `只会重新生成该分镜组的 ${group.shot_ids.length} 个镜头并重渲染，其他分镜组保留缓存。`,
-        okText: "切换并重新生成",
-        cancelText: "取消",
-        onOk: doApply,
-      });
-      return;
+    setGroupSaving(true);
+    try {
+      const next = await api.updateEpisodeGroupStyles(episode.id, payload);
+      message.success(
+        next.current_node
+          ? "已保存分镜组风格，正在重新生成受影响镜头并重渲染"
+          : "已保存分镜组风格",
+      );
+      await onChanged();
+    } catch (error) {
+      message.error(String(error));
+    } finally {
+      setGroupSaving(false);
     }
-    await doApply();
   };
 
   return (
@@ -181,7 +158,7 @@ export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
           type="secondary"
           style={{ marginBottom: 0, marginTop: 8 }}
         >
-          可多选风格；每个分镜组固定一种风格，同一个视频的不同分镜组可以混用不同风格。风格只影响画面，不改脚本、分镜和配音。
+          可多选风格；每个分镜组固定一种风格，同一个视频的不同分镜组可以混用不同风格。加入或移出风格列表不会触发重渲染；修改分镜组风格后点击「保存并重渲染」才会重新生成并渲染受影响的分镜组。风格只影响画面，不改脚本、分镜和配音。
         </Typography.Paragraph>
         {locked && (
           <Alert
@@ -215,9 +192,21 @@ export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
       <Card
         title="分镜组固定风格"
         extra={
-          <Typography.Text type="secondary">
-            同一分镜组固定一种风格
-          </Typography.Text>
+          <Space>
+            <Typography.Text type="secondary">
+              {pendingChanges
+                ? "有未保存的分镜组风格修改"
+                : "同一分镜组固定一种风格"}
+            </Typography.Text>
+            <Button
+              type="primary"
+              loading={groupSaving}
+              disabled={locked || taskRunning || groupSaving || !pendingChanges}
+              onClick={saveGroupStyles}
+            >
+              保存并重渲染
+            </Button>
+          </Space>
         }
       >
         {styleState && styleState.groups.length > 0 ? (
@@ -252,14 +241,19 @@ export default function StyleTab({ episode, refreshKey, onChanged }: Props) {
                   selectedIds.length ? (
                     <Select
                       style={{ width: 200 }}
-                      value={value}
-                      loading={groupBusyKey === row.key}
-                      disabled={locked || taskRunning || !!groupBusyKey}
+                      value={groupDraft[row.key] ?? value}
+                      loading={groupSaving}
+                      disabled={locked || taskRunning || groupSaving}
                       options={selectedStyles.map((style) => ({
                         value: style.id,
                         label: style.name,
                       }))}
-                      onChange={(next) => applyGroupStyle(row, next)}
+                      onChange={(next) =>
+                        setGroupDraft((prev) => ({
+                          ...prev,
+                          [row.key]: next,
+                        }))
+                      }
                     />
                   ) : (
                     <Tag>Claude 暖纸（默认）</Tag>
